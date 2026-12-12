@@ -63,3 +63,12 @@
 ## 做完
 
 在本文件末尾追加「## 完成记录」（在你的分支里提交）：做了什么、验证了什么、拿主意的地方、没做的事、踩过的坑，各几句话。踩过的坑指试了不行、换了办法的，工具或环境的行为和预想不一样的；没有就写「没有」，不要凑。回复里只写这几样，加上有没有要主控决定的事。命令都在前台跑完，全部做完后，回复最后一行写 DONE。
+
+## 完成记录
+
+- 做了什么：只改 canter 帧翻译和对应单测，补了 DESIGN §7。开轮没有文字时照常立即记空输入、报 working，保留开轮时间。只用同一轮第一条完成的 `userMessage` 补记原话，插话不顶替。开轮已有文字、后台叫醒和被拦下的轮都不补记。
+- 验证：先跑 canter 单测，钩子放行用例的 `last_prompt` 实际为空串，预期是「原话」。修复后 14 条全过。全量 `cargo test --all-targets --no-fail-fast` 579 条通过、19 条按原标记忽略、零失败，`cargo clippy --all-targets -- -D warnings` 和 `cargo fmt --check` 均通过。
+- 真机：在隔离的 `CORRAL_HOME` 用本分支编出的 corral 启动 `ranch/test-r59`（`canter --yolo`）。送话返回 `ok:true, confirmed:true, merged_with_draft:false`，耗时 0.457 秒。等到 idle，`last_input_source` 为 `send`，`last_input_at` 和 `turn_started` 相同，`reply` 取到「R59 OK」。已用 `corral stop` 停掉，退出码 0。
+- 拿主意的地方：主控同意放行后用开轮时间再记一次输入，内部 `input_count` 多计一次。CLI 只用它判断是否从未输入，补记的真实摘要让 `last_input_source` 能认出 send。后台叫醒仍只计一次。公开约定不变，paddock 不用动。
+- 没做的事：未改公共汇总、送达核对、其他适配器或其他仓库，未部署、合并或推送。
+- 踩过的坑：canter 等目录信任，停下后由用户点了 Trust and continue。第一次送话被 `human_active` 挡住，按主控意见等了 17 秒再送成功，没加 `--force`。
