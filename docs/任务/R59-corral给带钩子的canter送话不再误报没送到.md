@@ -72,3 +72,11 @@
 - 拿主意的地方：主控同意放行后用开轮时间再记一次输入，内部 `input_count` 多计一次。CLI 只用它判断是否从未输入，补记的真实摘要让 `last_input_source` 能认出 send。后台叫醒仍只计一次。公开约定不变，paddock 不用动。
 - 没做的事：未改公共汇总、送达核对、其他适配器或其他仓库，未部署、合并或推送。
 - 踩过的坑：canter 等目录信任，停下后由用户点了 Trust and continue。第一次送话被 `human_active` 挡住，按主控意见等了 17 秒再送成功，没加 `--force`。
+
+## 主控审查
+
+- diff 只动 `crates/corral/src/agents/canter.rs`、DESIGN §7 一句和本文件；没碰 `events.rs`、`cli.rs`、别的适配器、公开约定。「要做的」1–6 条和插话不顶替原话都有单测，真机送话 confirmed、`turn_started` 与 `last_input_at` 相同、reply 取到原文。
+- 取舍「放行后沿用开轮时间再记一次输入、`input_count` 多计一次」同意：`input_count` 只在 `cli.rs` 判断从未输入时用；后台叫醒靠 `clientName == "background"` 认，canter `background.rs` 确实如此，认漏了也只是不补记。
+- 主控重跑 `cargo test --all-targets --no-fail-fast`：579 通过、0 失败、19 忽略，与完成记录一致。
+- paddock 主控事先确认这套行为能满足需要（第 2 条 turn_started 和 working 不变是它点名要保的）。
+- 结果：一次过
