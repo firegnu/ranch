@@ -66,10 +66,20 @@ impl Adapter for Canter {
 struct Translation {
     running: bool,
     turn: Option<String>,
+    pending_prompt: Option<(String, f64)>,
     message: Option<String>,
     requests: Vec<Value>,
     agent_requests: Vec<(String, String)>,
     state: String,
+}
+fn input_text(input: &Value) -> String {
+    input
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| v["type"] == "text")
+        .filter_map(|v| v["text"].as_str())
+        .collect()
 }
 impl Translation {
     fn interaction(&self) -> Value {
@@ -159,6 +169,7 @@ impl Translation {
         e
     }
     fn event(&mut self, frame: &Value) -> Vec<Value> {
+        let mut t = frame["timestamp"].as_f64().unwrap_or(0.0) / 1000.0;
         let event = match frame["type"].as_str().unwrap_or("") {
             "turn.started" => {
                 if self.turn.is_none() {
@@ -166,14 +177,25 @@ impl Translation {
                 }
                 self.running = true;
                 self.turn = Some("running".into());
-                let prompt: String = frame["turn"]["input"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|v| v["type"] == "text")
-                    .filter_map(|v| v["text"].as_str())
-                    .collect();
+                let prompt = input_text(&frame["turn"]["input"]);
+                // Publish the turn immediately, even while canter checks UserPromptSubmit.
+                self.pending_prompt = frame["turn"]["id"]
+                    .as_str()
+                    .filter(|_| prompt.is_empty() && frame["turn"]["clientName"] != "background")
+                    .map(|id| (id.to_owned(), t));
                 Some(json!({"ev":"UserPromptSubmit","prompt":prompt}))
+            }
+            "item.completed" if frame["item"]["type"] == "userMessage" => {
+                if let Some((id, started)) = &self.pending_prompt
+                    && frame["turnId"] == *id
+                {
+                    t = *started;
+                    self.pending_prompt = None;
+                    let prompt = input_text(&frame["item"]["content"]);
+                    (!prompt.is_empty()).then(|| json!({"ev":"UserPromptSubmit","prompt":prompt}))
+                } else {
+                    None
+                }
             }
             "item.completed" if frame["item"]["type"] == "agentMessage" => {
                 if frame["item"]["status"] != "interrupted" {
@@ -183,11 +205,13 @@ impl Translation {
             }
             "turn.completed" => {
                 self.running = false;
+                self.pending_prompt = None;
                 self.turn = frame["turn"]["status"].as_str().map(str::to_owned);
                 None
             }
             "turn.retracted" => {
                 self.running = false;
+                self.pending_prompt = None;
                 self.turn = Some("interrupted".into());
                 None
             }
@@ -282,7 +306,7 @@ impl Translation {
                 }
                 .into();
                 e["interaction"] = self.interaction();
-                e["t"] = json!(frame["timestamp"].as_f64().unwrap_or(0.0) / 1000.0);
+                e["t"] = json!(t);
                 e
             })
             .collect()
@@ -637,6 +661,89 @@ mod tests {
         assert_eq!(end[0]["interaction"]["running"], false);
         assert!(end[0].get("last_assistant_message").is_none());
     }
+    fn user_message(text: &str) -> Value {
+        frame(
+            "item.completed",
+            json!({"timestamp":1050,"turnId":"t","item":{"type":"userMessage",
+                "content":[{"type":"text","text":text}]}}),
+        )
+    }
+    fn turn_states(frames: impl IntoIterator<Item = Value>) -> Vec<Value> {
+        let dir = tempfile::tempdir().unwrap();
+        let context = context(dir.path());
+        let mut tracked = Tracked {
+            session: Session {
+                session_id: "s".into(),
+                state_dir: dir.path().into(),
+            },
+            seq: 0,
+            translation: Translation::default(),
+            initialized: false,
+        };
+        initialize(&context, &mut tracked, &json!({"createdAt":2000})).unwrap();
+        frames
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut f)| {
+                f["seq"] = json!(index + 1);
+                consume(&context, &mut tracked, &f).unwrap();
+                crate::events::read(dir.path(), "i", dir.path(), false).unwrap()
+            })
+            .collect()
+    }
+    #[test]
+    fn hook_released_prompt_keeps_the_turn_start_and_ignores_steering() {
+        let states = turn_states([
+            frame("turn.started", json!({"turn":{"id":"t","input":[]}})),
+            frame("session.status", json!({"status":"working"})),
+            user_message("原话"),
+            user_message("插话"),
+        ]);
+        assert_eq!(states[0]["state"], "working");
+        for state in &states {
+            assert_eq!(state["turn_started"], 1.0);
+        }
+        for state in &states[2..] {
+            assert_eq!(state["last_prompt"], "原话");
+            let input = state["inputs"].as_array().unwrap().last().unwrap();
+            assert_eq!(input["t"], 1.0);
+            assert_eq!(input["digest"], crate::events::digest("原话"));
+        }
+    }
+    #[test]
+    fn background_wakeup_counts_one_empty_input() {
+        let states = turn_states([
+            frame(
+                "turn.started",
+                json!({"turn":{"id":"t","input":[],"clientName":"background"}}),
+            ),
+            frame(
+                "item.completed",
+                json!({"turnId":"t","item":{"type":"backgroundEvent","text":"done"}}),
+            ),
+            frame("turn.completed", json!({"turn":{"status":"completed"}})),
+        ]);
+        assert_eq!(states[2]["input_count"], 1);
+        assert_eq!(states[2]["turn_started"], 1.0);
+        assert_eq!(states[2]["last_prompt"], "");
+    }
+    #[test]
+    fn blocked_prompt_leaves_only_an_empty_input() {
+        let states = turn_states([
+            frame("turn.started", json!({"turn":{"id":"t","input":[]}})),
+            frame(
+                "turn.completed",
+                json!({"turn":{"status":"completed","input":[]}}),
+            ),
+            frame("session.status", json!({"status":"idle"})),
+        ]);
+        assert_eq!(states[2]["state"], "idle");
+        assert_eq!(states[2]["last_prompt"], "");
+        assert_eq!(
+            states[2]["inputs"],
+            json!([{"t":1.0,"digest":crate::events::digest("")}])
+        );
+    }
     #[test]
     fn translates_a_turn_only_when_the_session_becomes_idle() {
         let mut t = Translation::default();
@@ -646,6 +753,8 @@ mod tests {
         ));
         assert_eq!(start[0]["ev"], "UserPromptSubmit");
         assert_eq!(start[0]["prompt"], "one\ntwo");
+        assert!(t.event(&user_message("one\ntwo")).is_empty());
+        assert!(t.event(&user_message("插话")).is_empty());
         assert!(
             t.event(&frame(
                 "item.completed",
