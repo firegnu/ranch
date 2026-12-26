@@ -1229,7 +1229,7 @@ fn stop_lock_left_by_old_ls_allows_restart_and_eventual_cleanup() {
     let starting = hold_stop_test_lock(&dir.join("lock"));
     assert_eq!(
         lab.json(&["ls"])["agents"],
-        json!([{"name":"lab/main","starting":true,"child_sandbox":null}])
+        json!([{"name":"lab/main","starting":true,"child_sandbox":null,"started_by":null}])
     );
     assert!(!dir.join("stop.lock").exists());
     drop(starting);

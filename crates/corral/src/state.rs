@@ -275,6 +275,15 @@ pub fn require(name: &str, req: Value) -> Result<Value> {
     }
     Ok(v)
 }
+pub fn started_by(meta: &Value, instance: &Value) -> Value {
+    // A same-name restart can replace metadata after the status reply.
+    if meta["instance"] == *instance {
+        meta["started_by"].clone()
+    } else {
+        Value::Null
+    }
+}
+
 pub fn list() -> Result<Vec<Value>> {
     fn visit(p: &Path, root: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
         if p != root && (p.join("lock").is_file() || p.join(STOP_LOCK).is_file()) {
@@ -307,7 +316,7 @@ pub fn list() -> Result<Vec<Value>> {
                 } else {
                     json!({})
                 };
-                agents.push(json!({"name":name,"instance":st["instance"],"kind":m["kind"],"cwd":m["cwd"],"started":st["started"],"labels":labels,"paused":st["paused"] == true,"paused_at":st["paused_at"],"sandbox":crate::sandbox::public(&m),"child_sandbox":crate::child_sandbox::public(&d, &st["instance"])}));
+                agents.push(json!({"name":name,"instance":st["instance"],"kind":m["kind"],"cwd":m["cwd"],"started":st["started"],"labels":labels,"paused":st["paused"] == true,"paused_at":st["paused_at"],"sandbox":crate::sandbox::public(&m),"child_sandbox":crate::child_sandbox::public(&d, &st["instance"]),"started_by":started_by(&m, &st["instance"])}));
                 if let Some(adapter) = crate::agents::find(m["kind"].as_str().unwrap_or(""))
                     && !adapter.unsupported().is_empty()
                 {
@@ -315,7 +324,7 @@ pub fn list() -> Result<Vec<Value>> {
                 }
             }
             Err(e) if e.code == 9 => {
-                agents.push(json!({"name":name,"incompatible":true,"proto":e.value["proto"],"child_sandbox":null}))
+                agents.push(json!({"name":name,"incompatible":true,"proto":e.value["proto"],"child_sandbox":null,"started_by":null}))
             }
             Ok(_) | Err(_) => {
                 let d = dir(&name)?;
@@ -340,7 +349,7 @@ pub fn list() -> Result<Vec<Value>> {
                         p = p.parent().unwrap();
                     }
                 } else if d.join("lock").exists() {
-                    agents.push(json!({"name":name,"starting":true,"child_sandbox":null}));
+                    agents.push(json!({"name":name,"starting":true,"child_sandbox":null,"started_by":null}));
                 }
             }
         }

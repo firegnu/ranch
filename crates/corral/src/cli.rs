@@ -120,6 +120,7 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
     };
     let mut public = json!({"ok":true,"name":name,"instance":st["instance"],"kind":m["kind"],"proto":st["proto"],"state":"unknown","state_started":null,"last_tool":null,"turn_started":null,"last_event":null,"last_event_at":null,"last_input_at":null,"last_input_source":null,"title":st["title"],"last_output":st["last_output"],"idle_for":st["last_output"].as_f64().map(|t|((now()-t)*1000.0).round()/1000.0),"attached":st["attached"],"last_human_input":st["last_human_input"],"started":st["started"],"labels":labels,"paused":st["paused"] == true,"paused_at":st["paused_at"]});
     public["sandbox"] = crate::sandbox::public(&m);
+    public["started_by"] = state::started_by(&m, &st["instance"]);
     if let Some(adapter) = agents::find(m["kind"].as_str().unwrap_or(""))
         && !adapter.unsupported().is_empty()
     {
@@ -830,7 +831,7 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
                 ),
             };
             let mut ready = pen::start(
-                json!({"name":name,"unique":parsed.has("--unique"),"cwd":cwd,"argv":argv,"prompt":parsed.get("--prompt"),"env":extra,"labels":labels,"sandbox":sandbox,"terminal_colors":colors}),
+                json!({"name":name,"unique":parsed.has("--unique"),"cwd":cwd,"argv":argv,"prompt":parsed.get("--prompt"),"env":extra,"labels":labels,"sandbox":sandbox,"terminal_colors":colors,"started_by":crate::child_sandbox::started_by()}),
             )?;
             if let Some(warning) = warning {
                 let mut warnings = ready["warnings"].as_array().cloned().unwrap_or_default();

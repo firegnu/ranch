@@ -457,6 +457,56 @@ exec "$@"
     assert!(!l.root.path().join("pens/test/conflict/meta.json").exists());
 }
 
+fn start_cat(mut command: Command, name: &str) {
+    let out = command
+        .args(["start", name, "--", "/bin/cat"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let ready: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(ready.get("warnings").is_none(), "{ready}");
+    assert!(ready.get("started_by").is_none(), "{ready}");
+}
+
+fn assert_started_by(l: &Lab, name: &str, expected: &Value) {
+    let list = l.json(&["ls"]);
+    let row = list["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == name)
+        .unwrap();
+    assert_eq!(row.get("started_by"), Some(expected), "{row}");
+    let status = l.json(&["status", name]);
+    assert_eq!(status.get("started_by"), Some(expected), "{status}");
+}
+
+#[test]
+fn started_by_keeps_the_callers_instance_after_it_stops() {
+    let l = Lab::new();
+    let parent = l.json(&["start", "test/parent", "--", "/bin/cat"]);
+    start_cat(l.caller(&parent), "test/child");
+    let expected = json!({"name":"test/parent","instance":parent["instance"]});
+    assert_started_by(&l, "test/child", &expected);
+    l.json(&["stop", "test/parent"]);
+    assert_started_by(&l, "test/child", &expected);
+}
+
+#[test]
+fn started_by_is_null_when_the_caller_cannot_be_confirmed() {
+    let l = Lab::new();
+    start_cat(l.command(), "test/direct");
+    let parent = l.json(&["start", "test/parent", "--", "/bin/cat"]);
+    let mut stale = l.caller(&parent);
+    stale.env("CORRAL_INSTANCE", "old");
+    start_cat(stale, "test/stale");
+    fs::write(l.root.path().join("pens/test/parent/meta.json"), "{").unwrap();
+    start_cat(l.caller(&parent), "test/broken");
+    for name in ["test/direct", "test/stale", "test/broken"] {
+        assert_started_by(&l, name, &Value::Null);
+    }
+}
+
 #[test]
 fn child_sandbox_absent_stale_or_stopped_caller_keeps_default() {
     let l = Lab::new();

@@ -4,6 +4,16 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
+## `corral ls` 和 `corral status` 的 `started_by`（R60）
+
+`ls` 的每个 agent 和 `status` 的成功结果增加只读字段 `started_by`，值为调用者的名字和实例组成的对象，例如 `{"name":"paddock/main","instance":"b0c78222058f"}`，或 `null`。`start` 的输出不变。
+
+`corral start` 按 R18 的办法，用调用环境里的 `CORRAL_NAME` 和 `CORRAL_INSTANCE` 核对本地运行锁和 `meta.json`。只有确认调用者还在跑、instance 一致，才把它记进新 agent 的 `meta.json`。调用者之后停掉或同名重开，记录不变，`corral upgrade` 也保留它。
+
+用户直接从 shell 或 paddock 启动、缺任一环境变量、调用者已停或已重开、记录读不了或无法确认时，记 `null`，不报错、不警告、不影响启动。R18 继承档案的检查和报错规则不变。旧 agent 和旧版 corral 启动的 agent 没有记录，查询返回 `null`。`ls` 中 `starting` 和 `incompatible` 的行也返回 `null`。
+
+这是兼容新增，paddock 在自己的任务里接。把 `started_by` 的 `name` 和 `instance` 一起与 `ls` 对照，两者都相同表示开它的那个 agent 还在跑，同名但 instance 不同表示已重开，名字不在表示已停止。旧版 CLI 没有这个字段，按 `null` 处理。
+
 ## `corral send NAME TEXT --steer`（R57b）
 
 显式向当前任务插话。idle 时照常送；working 时按适配器的提交方式送入，支持 Claude Code、Codex、omp（Enter），R57e 起支持 canter（公开 input 接口）。pi、Kimi、amp、agy 和未知程序暂不支持 working 插话。不加 `--steer` 的 send、`send --after` 的行为、字段和退出码不变；`--steer` 与 `--after` 同用报 usage（1）。
