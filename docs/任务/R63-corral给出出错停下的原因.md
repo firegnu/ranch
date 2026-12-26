@@ -1,0 +1,85 @@
+# 任务：agent 因为 API 出错停下时，corral 认得出，并给出原因（R63）
+
+2026-12-26，ranch/main 交给 ranch/dev-r63（Codex，碰要害：gpt-6.3-astra / xhigh）。
+路由：碰要害 / 交叉审查要 / 影响面：碰要害（路由：重（置信 0.97）、要、碰要害）
+类型：功能变更
+依据：本轮让出错停下的一轮认得出、给出原因；不做“正在自动重试”（另开 R64）。
+提示：围绕已确认的使用目标完成变更，优先沿用现有机制。
+你是被委派的 agent：照本文件做，不要再开别的 agent。
+
+## 来历
+
+12-26 paddock 主控转来，用户已同意发给 ranch：agent 因为 API 出错停下时，用户想马上知道。按重要程度：
+
+1. 「出错的原因：status 里给一个短的类别（例如限额、登录失效、网络、服务端错误、不认识），能拿到原文就再给一句截短的说明。下一次新输入后清掉。原文里可能有密钥、请求内容之类的，要不要给、怎么截，你定。」
+2. 「Codex、pi、omp、amp 也能认出“出错停下”。」
+3. 「正在自动重试的，能和正常干活分开」——拆到 R64，本轮不做。
+
+「字段和做法你定，现有字段的意思请不要变。」
+
+## 现状（主控 12-26 查过，标了怎么查的）
+
+| 家 | 现在 corral 报什么 | 出错的原因从哪来 |
+|---|---|---|
+| Claude Code 2.1.358 | `StopFailure`【实测】 | 钩子输入的 `error` 就是类别（`rate_limit`、`authentication_failed`、`server_error`、`billing_error` 等，见官方 hooks 文档），`last_assistant_message` 是报错原文【实测 401、429、500】。corral 现在没记 `error` |
+| Codex 0.180.0 | **一直是 `working`**【实测】。出错的一轮不跑 `Stop` 钩子，`wait` 等不到、`send --after` 提醒不来。CONTRACT 写的「出错也报 `Stop`」是错的 | 会话记录里那一轮的 `task_complete` 带 `error:{message,codex_error_info}`【实测】：429 用完额度是 `"usage_limit_exceeded"`，500 是 `"internal_server_error"`，401 是 `{"http_connection_failed":{"http_status_code":401}}`，断网是 `"other"`。正常结束没有 `error` |
+| pi 1.11.0 | `Stop`【看代码】 | 采集器已经记下的最后一条 assistant 消息：`stopReason:"error"` 和 `errorMessage`，不用换采集器 |
+| omp 19.8.14 | `Stop`【看代码】 | 已经记下的 `agent_end` 最后一条 assistant 消息，同上 |
+| amp | 已经报 `StopFailure`【看代码】，paddock 说没有是看漏了 | 插件接口的 `agent.end` 只有 `status:"error"`，没有原因【查文档】 |
+| agy | `StopFailure`【看代码】 | `Stop` 钩子的 `error` 是一句文字【查文档】，没有类别 |
+| Kimi | `StopFailure`【看代码】 | `StopFailure` 钩子带错误名和说明【查源码】；本机没装，没实测 |
+| canter | `StopFailure`【看代码】 | `turn.completed` 的 `turn.error.message`【R56a 实测】，是一句固定说法，没有类别 |
+
+- Claude Code、Codex 的实测办法：隔离的 HOME／`CODEX_HOME`、假 key、本机假服务器回 401／429／500，不联网、不花钱。Codex 那次用隔离的 `CORRAL_HOME` 真的跑了界面版，出错 20 秒后 `status` 仍是 `working`、`last_event` 是 `UserPromptSubmit`。
+- 出错的那一轮之后，`corral reply` 返回的是**上一轮**的回复，看不出这一轮失败了。
+
+## 先读
+
+- `crates/corral/src/hooks.rs` 的 `run`、`command`；`crates/corral/src/events.rs` 的 `update`、`observe_transcript`；`crates/corral/src/events/raw.rs` 的 `settle`、`apply_raw`；`crates/corral/src/agents/` 各家，尤其 `claude.rs` 的 `transcript_interrupt`；`crates/corral/src/cli.rs` 的 `status_from_pen`、`"reply"`。
+- `docs/CONTRACT.md` 里 `interrupted`（含 R24、R25）、`corral history`（R61）、`command`（R47c）几节。
+
+## 在哪里干活
+
+- worktree：`/Users/firegnu/Developer/personal_projs/ranch-worktrees/r63`，分支 `r63`（已从 main 建好）。只动 `crates/corral` 和 `docs/`。
+- 编译和测试前加 `CARGO_TARGET_DIR=$HOME/Developer/personal_projs/ranch-worktrees/.target/r63`。
+
+## 要做的
+
+1. `corral status` 加只读字段 `failure`（`wait` 的输出里有同样的状态字段，也带上）。最近一轮是出错停下的，给：
+
+   ```json
+   "failure": {"category": "limit", "message": "You've hit your usage limit. …", "truncated": false, "at": 1798266719.4}
+   ```
+
+   其他情况（没出错、被打断、认不出、不认识的程序）都是 `null`。下一次新输入开始一轮，或换了会话，就清成 `null`。
+2. `category` 只取这几个：`limit`（限额、限速、欠费）、`auth`（登录失效、没有权限）、`network`（连不上、断开、超时）、`server`（服务端错误、过载）、`request`（请求被拒：内容太长、模型不存在、违反规定等）、`unknown`。来源直接给了类别或状态码的照它分，只有文字的按文字分，分不出就 `unknown`，不硬猜。各家怎么对应写进 CONTRACT。
+3. `message` 只在来源有报错文字时给，否则 `null`。只取第一行，最多 200 个字符，超了截断并标 `truncated:true`。给之前去掉像密钥的部分（`sk-…`、`Bearer …`、很长的随机串等，换成 `[已隐去]`）和网址里 `?` 后面的内容。**在写进 `events`、`cursor` 之前就处理好**，不把没处理的原文新写到 corral 的文件里（pi、omp 的采集器原来就整条记下消息，照旧）。
+4. Codex 出错停下时认得出：照 `transcript_interrupt` 的办法，查状态时从会话记录末尾认本会话、晚于最近一次输入的、带 `error` 的 `task_complete`，按 `StopFailure` 处理，时间用记录里的时间。这样 `status` 是 `idle`，`wait` 能返回，`send --after` 提醒能送到。已经在跑的 Codex 不用重开。
+5. pi、omp 最后一轮出错的，`last_event` 从 `Stop` 改报 `StopFailure`，状态仍是 `idle`。被打断的照旧报 `Interrupt`。
+6. 还在自动重试的，不能报成出错停下。omp 现有的等待时间不够区分时，看 `agent_end` 有没有别的标记能用；做不到的写进 CONTRACT 的限制，不要猜。
+7. `corral reply` 的输出在最近一轮出错时多带 `failure`，`text` 照旧。没出错时不多这个字段。
+8. `corral history` 不给原因，字段不变；Codex、pi、omp 出错停下的段，`event` 会变成 `StopFailure`。
+9. 现有字段的意思、`state` 的取值、`wait` 的 `result` 和退出码都不变。`events` 只加字段；新旧 corral 混着读同一个 agent 时互不出错。
+10. 更新 CONTRACT（字段、对应表、各家限制、对 paddock 的影响、要不要换共用 helper、哪几家要重开才生效），改掉「Codex 出错也报 `Stop`」那句；DESIGN 写一条做法和理由；`AGENT_USAGE.md` 里提一句 `failure`。
+
+## 怎么算做完
+
+- 出错停下以后，`status` 给得出类别；能拿到原文的，再给一句截短的说明；下一次新输入后清掉。
+- Codex、pi、omp 出错停下时能认出来；amp 照旧认得出，原因给 `unknown`。
+- Codex 出错以后，`wait` 会返回，`send --after` 的提醒会送到。
+- 现有字段的意思没变。
+- 验证：每家一条针对的测试（用上表里实测或文档里的真实格式），先确认它们在改之前失败；边角要有：正常结束、被打断、出错后马上又有新输入、自动重试中、会话记录末尾只写了一半、`message` 里夹着像密钥的串和很长的多行文字。Claude Code、Codex 各用隔离目录、假 key 和本机假服务器真跑一次。最后 `cargo test --all-targets --no-fail-fast`、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check` 各跑一次。觉得不够，在回复里说，不要自己加。
+
+## 不要做
+
+- 不做“正在自动重试”的字段（R64）；不改 paddock、pony 的提醒；不改 `corral-dispatch`、corral 技能（`SKILL.md`）。
+- 不用真的账号、真的 key，不向外面的服务发请求，不制造真的限额或登录失败；不读用户自己的会话记录。
+- 测试只用隔离的 HOME、CORRAL_HOME；不对 `corral ls` 里现有的 agent 做 `stop`、`send`、`keys`、`upgrade`、`attach`。
+- 不用 Python。不改别的仓库，不改 `HANDOFF.md`。
+- 不要按项目名或路径批量杀进程（`pkill -f ranch`、`pkill -f corral` 这类）：主控和别的 agent 的进程命令行里都带着项目名和工作目录，一条命令能把它们全杀掉。停自己起的进程用起的时候记下的 PID。
+- 碰到要拿主意的事，停下来，在回复里写清问题、可选办法和你的建议，然后结束这一轮，等主控回复再接着做；不在自己窗口里问用户，不开着命令等，不要自己换别的办法。主控的决定写进完成记录。
+- 不合并到 main，不推送。只在 `r63` 上提交。
+
+## 做完
+
+在本文件末尾追加「## 完成记录」（在你的分支里提交）：做了什么、验证了什么、拿主意的地方、没做的事、踩过的坑，各几句话。踩过的坑指试了不行、换了办法的，工具或环境的行为和预想不一样的；没有就写「没有」，不要凑。回复里只写这几样，加上有没有要主控决定的事。命令都在前台跑完，全部做完后，回复最后一行写 DONE。
