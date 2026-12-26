@@ -2,7 +2,7 @@
   "omp/no-ui": {
     "settled": {
       "background_running": null,
-      "cursor": 10,
+      "cursor": 11,
       "fmt": 1,
       "input_count": 0,
       "inputs": [],
@@ -25,6 +25,28 @@
       },
       "reply": null,
       "reply_t": null,
+      "segments": [
+        [
+          null,
+          "starting",
+          null
+        ],
+        [
+          104.0,
+          "idle",
+          "SessionStart"
+        ],
+        [
+          105.0,
+          "blocked",
+          "Notification"
+        ],
+        [
+          106.0,
+          "exiting",
+          "SessionEnd"
+        ]
+      ],
       "state": "exiting",
       "state_started": 106.0,
       "turn_open": false,
@@ -49,7 +71,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -66,6 +88,13 @@
           "raw": {},
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ]
+          ],
           "state": "starting",
           "state_started": null,
           "turn_started": null
@@ -89,7 +118,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -106,6 +135,13 @@
           "raw": {},
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ]
+          ],
           "state": "starting",
           "state_started": null,
           "turn_started": null
@@ -129,7 +165,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -146,6 +182,13 @@
           "raw": {},
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ]
+          ],
           "state": "starting",
           "state_started": null,
           "turn_started": null
@@ -169,7 +212,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -192,6 +235,18 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              104.0,
+              "idle",
+              "SessionStart"
+            ]
+          ],
           "state": "idle",
           "state_started": 104.0,
           "turn_open": false,
@@ -216,7 +271,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -239,6 +294,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              104.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ]
+          ],
           "state": "blocked",
           "state_started": 105.0,
           "turn_open": false,
@@ -263,7 +335,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -286,6 +358,28 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              104.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "exiting",
+              "SessionEnd"
+            ]
+          ],
           "state": "exiting",
           "state_started": 106.0,
           "turn_open": false,
@@ -297,7 +391,7 @@
   "omp/turns": {
     "settled": {
       "background_running": null,
-      "cursor": 10,
+      "cursor": 11,
       "fmt": 1,
       "input_count": 1,
       "inputs": [
@@ -325,6 +419,63 @@
       },
       "reply": "after end",
       "reply_t": 120.6,
+      "segments": [
+        [
+          null,
+          "starting",
+          null
+        ],
+        [
+          101.0,
+          "idle",
+          "SessionStart"
+        ],
+        [
+          103.0,
+          "working",
+          "UserPromptSubmit"
+        ],
+        [
+          105.0,
+          "blocked",
+          "Notification"
+        ],
+        [
+          106.0,
+          "working",
+          "PostToolUse"
+        ],
+        [
+          108.0,
+          "blocked",
+          "Notification"
+        ],
+        [
+          109.0,
+          "working",
+          "PostToolUse"
+        ],
+        [
+          114.75,
+          "idle",
+          "Stop"
+        ],
+        [
+          118.6,
+          "blocked",
+          "Notification"
+        ],
+        [
+          119.6,
+          "idle",
+          "Stop"
+        ],
+        [
+          122.6,
+          "exiting",
+          "SessionEnd"
+        ]
+      ],
       "state": "exiting",
       "state_started": 122.6,
       "turn_open": false,
@@ -349,7 +500,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -372,6 +523,18 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ]
+          ],
           "state": "idle",
           "state_started": 101.0,
           "turn_open": false,
@@ -396,7 +559,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -421,6 +584,18 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ]
+          ],
           "state": "idle",
           "state_started": 101.0,
           "turn_open": false,
@@ -445,7 +620,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -473,6 +648,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 103.0,
           "turn_open": true,
@@ -495,7 +687,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -523,6 +715,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 103.0,
           "turn_open": true,
@@ -547,7 +756,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -575,6 +784,28 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ]
+          ],
           "state": "blocked",
           "state_started": 105.0,
           "turn_open": true,
@@ -599,7 +830,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -627,6 +858,33 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 106.0,
           "turn_open": true,
@@ -651,7 +909,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -679,6 +937,33 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 106.0,
           "turn_open": true,
@@ -703,7 +988,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -731,6 +1016,38 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ]
+          ],
           "state": "blocked",
           "state_started": 108.0,
           "turn_open": true,
@@ -755,7 +1072,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -783,6 +1100,43 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 109.0,
           "turn_open": true,
@@ -807,7 +1161,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -835,6 +1189,43 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 109.0,
           "turn_open": true,
@@ -871,7 +1262,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -899,6 +1290,43 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 109.0,
           "turn_open": true,
@@ -923,7 +1351,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -951,6 +1379,43 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 109.0,
           "turn_open": true,
@@ -984,7 +1449,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1021,6 +1486,43 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 109.0,
           "turn_open": true,
@@ -1043,7 +1545,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1071,6 +1573,43 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 109.0,
           "turn_open": true,
@@ -1101,7 +1640,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1138,6 +1677,43 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 109.0,
           "turn_open": true,
@@ -1174,7 +1750,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1211,6 +1787,43 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 109.0,
           "turn_open": true,
@@ -1241,7 +1854,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1278,6 +1891,48 @@
           },
           "reply": "answer",
           "reply_t": 114.75,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              114.75,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 114.75,
           "turn_open": false,
@@ -1300,7 +1955,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1328,6 +1983,53 @@
           },
           "reply": "after end",
           "reply_t": 118.1,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              114.75,
+              "idle",
+              "Stop"
+            ],
+            [
+              118.6,
+              "blocked",
+              "Notification"
+            ]
+          ],
           "state": "blocked",
           "state_started": 118.6,
           "turn_open": false,
@@ -1350,7 +2052,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1378,6 +2080,58 @@
           },
           "reply": "after end",
           "reply_t": 118.1,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              114.75,
+              "idle",
+              "Stop"
+            ],
+            [
+              118.6,
+              "blocked",
+              "Notification"
+            ],
+            [
+              119.6,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 119.6,
           "turn_open": false,
@@ -1400,7 +2154,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1428,6 +2182,58 @@
           },
           "reply": "after end",
           "reply_t": 120.6,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              114.75,
+              "idle",
+              "Stop"
+            ],
+            [
+              118.6,
+              "blocked",
+              "Notification"
+            ],
+            [
+              119.6,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 119.6,
           "turn_open": false,
@@ -1452,7 +2258,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1480,6 +2286,58 @@
           },
           "reply": "after end",
           "reply_t": 120.6,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              114.75,
+              "idle",
+              "Stop"
+            ],
+            [
+              118.6,
+              "blocked",
+              "Notification"
+            ],
+            [
+              119.6,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 119.6,
           "turn_open": false,
@@ -1504,7 +2362,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1532,6 +2390,63 @@
           },
           "reply": "after end",
           "reply_t": 120.6,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              105.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              106.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              108.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              109.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              114.75,
+              "idle",
+              "Stop"
+            ],
+            [
+              118.6,
+              "blocked",
+              "Notification"
+            ],
+            [
+              119.6,
+              "idle",
+              "Stop"
+            ],
+            [
+              122.6,
+              "exiting",
+              "SessionEnd"
+            ]
+          ],
           "state": "exiting",
           "state_started": 122.6,
           "turn_open": false,
@@ -1543,7 +2458,7 @@
   "pi/agent-end": {
     "settled": {
       "background_running": null,
-      "cursor": 10,
+      "cursor": 11,
       "fmt": 1,
       "input_count": 1,
       "inputs": [
@@ -1571,6 +2486,28 @@
       },
       "reply": "late",
       "reply_t": 104.44999999999999,
+      "segments": [
+        [
+          null,
+          "starting",
+          null
+        ],
+        [
+          101.0,
+          "idle",
+          "SessionStart"
+        ],
+        [
+          102.0,
+          "working",
+          "UserPromptSubmit"
+        ],
+        [
+          104.44999999999999,
+          "idle",
+          "Stop"
+        ]
+      ],
       "state": "idle",
       "state_started": 104.44999999999999,
       "turn_open": false,
@@ -1595,7 +2532,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -1618,6 +2555,18 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ]
+          ],
           "state": "idle",
           "state_started": 101.0,
           "turn_open": false,
@@ -1642,7 +2591,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1670,6 +2619,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              102.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 102.0,
           "turn_open": true,
@@ -1706,7 +2672,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1734,6 +2700,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              102.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 102.0,
           "turn_open": true,
@@ -1756,7 +2739,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1793,6 +2776,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              102.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 102.0,
           "turn_open": true,
@@ -1829,7 +2829,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1866,6 +2866,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              102.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 102.0,
           "turn_open": true,
@@ -1888,7 +2905,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1925,6 +2942,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              102.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 102.0,
           "turn_open": true,
@@ -1936,7 +2970,7 @@
   "pi/no-ui": {
     "settled": {
       "background_running": null,
-      "cursor": 10,
+      "cursor": 11,
       "fmt": 1,
       "input_count": 1,
       "inputs": [
@@ -1964,6 +2998,28 @@
       },
       "reply": null,
       "reply_t": null,
+      "segments": [
+        [
+          null,
+          "starting",
+          null
+        ],
+        [
+          101.0,
+          "idle",
+          "SessionStart"
+        ],
+        [
+          102.0,
+          "working",
+          "UserPromptSubmit"
+        ],
+        [
+          103.0,
+          "idle",
+          "Stop"
+        ]
+      ],
       "state": "idle",
       "state_started": 103.0,
       "turn_open": false,
@@ -1988,7 +3044,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -2011,6 +3067,18 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ]
+          ],
           "state": "idle",
           "state_started": 101.0,
           "turn_open": false,
@@ -2035,7 +3103,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2063,6 +3131,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              102.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 102.0,
           "turn_open": true,
@@ -2085,7 +3170,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2113,6 +3198,28 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              102.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              103.0,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 103.0,
           "turn_open": false,
@@ -2124,7 +3231,7 @@
   "pi/shutdown-without-reason": {
     "settled": {
       "background_running": null,
-      "cursor": 10,
+      "cursor": 11,
       "fmt": 1,
       "input_count": 0,
       "inputs": [],
@@ -2147,6 +3254,23 @@
       },
       "reply": null,
       "reply_t": null,
+      "segments": [
+        [
+          null,
+          "starting",
+          null
+        ],
+        [
+          101.0,
+          "idle",
+          "SessionStart"
+        ],
+        [
+          102.0,
+          "exiting",
+          "SessionEnd"
+        ]
+      ],
       "state": "exiting",
       "state_started": 102.0,
       "turn_open": false,
@@ -2171,7 +3295,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -2194,6 +3318,18 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ]
+          ],
           "state": "idle",
           "state_started": 101.0,
           "turn_open": false,
@@ -2216,7 +3352,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -2239,6 +3375,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              102.0,
+              "exiting",
+              "SessionEnd"
+            ]
+          ],
           "state": "exiting",
           "state_started": 102.0,
           "turn_open": false,
@@ -2250,7 +3403,7 @@
   "pi/turns": {
     "settled": {
       "background_running": null,
-      "cursor": 10,
+      "cursor": 11,
       "fmt": 1,
       "input_count": 4,
       "inputs": [
@@ -2290,6 +3443,73 @@
       },
       "reply": "first\nsecond",
       "reply_t": 111.0,
+      "segments": [
+        [
+          null,
+          "starting",
+          null
+        ],
+        [
+          101.0,
+          "idle",
+          "SessionStart"
+        ],
+        [
+          103.0,
+          "working",
+          "UserPromptSubmit"
+        ],
+        [
+          107.0,
+          "blocked",
+          "Notification"
+        ],
+        [
+          108.0,
+          "working",
+          "PostToolUse"
+        ],
+        [
+          111.0,
+          "idle",
+          "Stop"
+        ],
+        [
+          116.0,
+          "working",
+          "UserPromptSubmit"
+        ],
+        [
+          119.0,
+          "blocked",
+          "Notification"
+        ],
+        [
+          120.0,
+          "idle",
+          "Stop"
+        ],
+        [
+          121.0,
+          "blocked",
+          "Notification"
+        ],
+        [
+          122.0,
+          "working",
+          "PostToolUse"
+        ],
+        [
+          124.0,
+          "idle",
+          "SessionStart"
+        ],
+        [
+          126.0,
+          "exiting",
+          "SessionEnd"
+        ]
+      ],
       "state": "exiting",
       "state_started": 126.0,
       "turn_open": false,
@@ -2314,7 +3534,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -2337,6 +3557,18 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ]
+          ],
           "state": "idle",
           "state_started": 101.0,
           "turn_open": false,
@@ -2361,7 +3593,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -2386,6 +3618,18 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ]
+          ],
           "state": "idle",
           "state_started": 101.0,
           "turn_open": false,
@@ -2410,7 +3654,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2438,6 +3682,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 103.0,
           "turn_open": true,
@@ -2462,7 +3723,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2490,6 +3751,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 103.0,
           "turn_open": true,
@@ -2514,7 +3792,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2542,6 +3820,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 103.0,
           "turn_open": true,
@@ -2566,7 +3861,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2594,6 +3889,23 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 103.0,
           "turn_open": true,
@@ -2616,7 +3928,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2644,6 +3956,28 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ]
+          ],
           "state": "blocked",
           "state_started": 107.0,
           "turn_open": true,
@@ -2666,7 +4000,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2694,6 +4028,33 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 108.0,
           "turn_open": true,
@@ -2734,7 +4095,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2762,6 +4123,33 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 108.0,
           "turn_open": true,
@@ -2794,7 +4182,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2822,6 +4210,33 @@
           },
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 108.0,
           "turn_open": true,
@@ -2844,7 +4259,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2872,6 +4287,38 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 111.0,
           "turn_open": false,
@@ -2896,7 +4343,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2926,6 +4373,38 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 111.0,
           "turn_open": false,
@@ -2951,7 +4430,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2982,6 +4461,38 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 111.0,
           "turn_open": false,
@@ -3007,7 +4518,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -3037,6 +4548,38 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 111.0,
           "turn_open": false,
@@ -3062,7 +4605,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -3093,6 +4636,38 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 111.0,
           "turn_open": false,
@@ -3117,7 +4692,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 2,
           "inputs": [
@@ -3151,6 +4726,43 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 116.0,
           "turn_open": true,
@@ -3175,7 +4787,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 3,
           "inputs": [
@@ -3211,6 +4823,43 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 116.0,
           "turn_open": true,
@@ -3235,7 +4884,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -3275,6 +4924,43 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ]
+          ],
           "state": "working",
           "state_started": 116.0,
           "turn_open": true,
@@ -3297,7 +4983,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -3337,6 +5023,48 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              119.0,
+              "blocked",
+              "Notification"
+            ]
+          ],
           "state": "blocked",
           "state_started": 119.0,
           "turn_open": true,
@@ -3359,7 +5087,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -3399,6 +5127,53 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              119.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              120.0,
+              "idle",
+              "Stop"
+            ]
+          ],
           "state": "idle",
           "state_started": 120.0,
           "turn_open": true,
@@ -3423,7 +5198,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -3463,6 +5238,58 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              119.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              120.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              121.0,
+              "blocked",
+              "Notification"
+            ]
+          ],
           "state": "blocked",
           "state_started": 121.0,
           "turn_open": true,
@@ -3487,7 +5314,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -3527,6 +5354,63 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              119.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              120.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              121.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              122.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 122.0,
           "turn_open": true,
@@ -3549,7 +5433,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -3589,6 +5473,63 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              119.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              120.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              121.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              122.0,
+              "working",
+              "PostToolUse"
+            ]
+          ],
           "state": "working",
           "state_started": 122.0,
           "turn_open": true,
@@ -3613,7 +5554,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -3653,6 +5594,68 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              119.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              120.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              121.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              122.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              124.0,
+              "idle",
+              "SessionStart"
+            ]
+          ],
           "state": "idle",
           "state_started": 124.0,
           "turn_open": false,
@@ -3677,7 +5680,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -3717,6 +5720,68 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              119.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              120.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              121.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              122.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              124.0,
+              "idle",
+              "SessionStart"
+            ]
+          ],
           "state": "idle",
           "state_started": 124.0,
           "turn_open": false,
@@ -3741,7 +5806,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -3781,6 +5846,73 @@
           },
           "reply": "first\nsecond",
           "reply_t": 111.0,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ],
+            [
+              101.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              103.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              107.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              108.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              111.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              116.0,
+              "working",
+              "UserPromptSubmit"
+            ],
+            [
+              119.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              120.0,
+              "idle",
+              "Stop"
+            ],
+            [
+              121.0,
+              "blocked",
+              "Notification"
+            ],
+            [
+              122.0,
+              "working",
+              "PostToolUse"
+            ],
+            [
+              124.0,
+              "idle",
+              "SessionStart"
+            ],
+            [
+              126.0,
+              "exiting",
+              "SessionEnd"
+            ]
+          ],
           "state": "exiting",
           "state_started": 126.0,
           "turn_open": false,
@@ -3792,7 +5924,7 @@
   "unknown-adapters": {
     "settled": {
       "background_running": null,
-      "cursor": 10,
+      "cursor": 11,
       "fmt": 1,
       "input_count": 0,
       "inputs": [],
@@ -3809,6 +5941,13 @@
       "raw": {},
       "reply": null,
       "reply_t": null,
+      "segments": [
+        [
+          null,
+          "starting",
+          null
+        ]
+      ],
       "state": "starting",
       "state_started": null,
       "turn_started": null
@@ -3836,7 +5975,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -3853,6 +5992,13 @@
           "raw": {},
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ]
+          ],
           "state": "starting",
           "state_started": null,
           "turn_started": null
@@ -3880,7 +6026,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -3897,6 +6043,13 @@
           "raw": {},
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ]
+          ],
           "state": "starting",
           "state_started": null,
           "turn_started": null
@@ -3924,7 +6077,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -3941,6 +6094,13 @@
           "raw": {},
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ]
+          ],
           "state": "starting",
           "state_started": null,
           "turn_started": null
@@ -3968,7 +6128,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 10,
+          "cursor": 11,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -3985,6 +6145,13 @@
           "raw": {},
           "reply": null,
           "reply_t": null,
+          "segments": [
+            [
+              null,
+              "starting",
+              null
+            ]
+          ],
           "state": "starting",
           "state_started": null,
           "turn_started": null

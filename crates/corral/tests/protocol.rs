@@ -1,6 +1,8 @@
 // From Saddle `crates/corral-core/tests/protocol.rs` at commit `a31dea2`; ranch has changed it since.
 //! Public CLI and v1 pen transport, using only isolated synthetic agents.
 mod common;
+#[path = "protocol/history.rs"]
+mod history;
 use serde_json::{Value, json};
 use std::{
     fs,

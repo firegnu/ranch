@@ -112,12 +112,7 @@ pub(crate) fn status(name: &str) -> Result<Status> {
 pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
     let d = state::dir(name)?;
     let m = state::read(d.join("meta.json"));
-    let l = state::read(d.join("labels.json"));
-    let labels = if l["instance"] == st["instance"] && l["labels"].is_object() {
-        l["labels"].clone()
-    } else {
-        json!({})
-    };
+    let labels = state::labels(&d, &st["instance"]);
     let mut public = json!({"ok":true,"name":name,"instance":st["instance"],"kind":m["kind"],"proto":st["proto"],"state":"unknown","state_started":null,"last_tool":null,"turn_started":null,"last_event":null,"last_event_at":null,"last_input_at":null,"last_input_source":null,"title":st["title"],"last_output":st["last_output"],"idle_for":st["last_output"].as_f64().map(|t|((now()-t)*1000.0).round()/1000.0),"attached":st["attached"],"last_human_input":st["last_human_input"],"started":st["started"],"labels":labels,"paused":st["paused"] == true,"paused_at":st["paused_at"]});
     public["sandbox"] = crate::sandbox::public(&m);
     public["started_by"] = state::started_by(&m, &st["instance"]);
@@ -509,6 +504,7 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
         println!(
             "corral start|send|keys|status|wait|reply|where|ls|read|attach|stop|pause|resume|upgrade|recover|after|guide|install-skills|integration|terminal-colors"
         );
+        println!("corral history [--since UNIX_SECONDS]");
         return Ok(None);
     }
     let help = match op {
@@ -532,6 +528,7 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
         "after" => Some("NAME [--request-id ID]"),
         "upgrade" | "recover" => Some("[--all|NAME] [--exe PATH]"),
         "ls" | "guide" => Some(""),
+        "history" => Some("[--since UNIX_SECONDS]"),
         "install-skills" => Some(
             "[--target all|claude|codex|gemini] [--project DIR] [--remove] [--dry-run] [--yes]",
         ),
@@ -686,6 +683,7 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
         ),
         "wait" => (&[], &["--timeout", "--quiet"]),
         "stop" => (&[], &["--timeout"]),
+        "history" => (&[], &["--since"]),
         "read" => (&[], &["--bytes"]),
         "attach" => (&["--wait"], &[]),
         "status" | "reply" | "where" | "ls" | "keys" | "pause" | "resume" => (&[], &[]),
@@ -699,6 +697,13 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
         args.len()
     };
     let parsed = Args::parse(&args[1..sep], flags, values)?;
+    if op == "history" {
+        parsed.count(0)?;
+        let since = parsed
+            .seconds("--since", f64::NEG_INFINITY)
+            .map_err(|_| usage("invalid --since time"))?;
+        return Ok(Some(crate::history::query(since)?));
+    }
     if op == "ls" {
         parsed.count(0)?;
         return Ok(Some(json!({"ok":true,"agents":state::list()?})));

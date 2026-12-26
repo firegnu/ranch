@@ -18,7 +18,9 @@ pub fn digest(s: &str) -> String {
     format!("{:x}", Sha256::digest(normalize(s).as_bytes()))
 }
 fn fresh(instance: &str) -> Value {
-    json!({"cursor":10,"fmt":1,"inst":instance,"offset":0,"main_session":null,"other_sessions":[],"pending":[],"state":"starting","interrupted":false,"state_started":null,"last_tool":null,"turn_started":null,"last_event":null,"last_event_t":null,"inputs":[],"input_count":0,"last_prompt":null,"reply":null,"reply_t":null,"background_running":null,"raw":{}})
+    // [start, state, event]. The first start comes from meta.json; the next
+    // segment's start (or the agent's exit) closes each segment.
+    json!({"cursor":11,"segments":[[null,"starting",null]],"fmt":1,"inst":instance,"offset":0,"main_session":null,"other_sessions":[],"pending":[],"state":"starting","interrupted":false,"state_started":null,"last_tool":null,"turn_started":null,"last_event":null,"last_event_t":null,"inputs":[],"input_count":0,"last_prompt":null,"reply":null,"reply_t":null,"background_running":null,"raw":{}})
 }
 fn string(v: &Value) -> String {
     match v {
@@ -119,7 +121,33 @@ fn update(s: &mut Value, e: &Value) {
     }
     if s["state"] != previous {
         s["state_started"] = e["t"].clone();
+        let state = s["state"].clone();
+        let segments = s["segments"].as_array_mut().unwrap();
+        // Pending hooks can arrive before the SessionStart that admits them.
+        let last = segments
+            .last()
+            .and_then(|seg| seg[0].as_f64())
+            .unwrap_or(0.0);
+        let start = e["t"].as_f64().unwrap_or(last).max(last);
+        segments.push(json!([start, state, ev]));
+        if segments.len() > 1000 {
+            segments.remove(0);
+        }
     }
+}
+
+fn trim_segments(s: &mut Value, now: f64) {
+    let segments = s["segments"].as_array_mut().unwrap();
+    let expired = segments
+        .iter()
+        .skip(1)
+        .take_while(|seg| {
+            seg[0]
+                .as_f64()
+                .is_some_and(|end| end <= now - crate::history::WINDOW)
+        })
+        .count();
+    segments.drain(..expired);
 }
 /// Whether an event comes from the agent's own directory.
 fn same_dir(e: &Value, cwd: &Path) -> bool {
@@ -226,6 +254,16 @@ fn adopt(s: &mut Value, cwd: &Path) {
 }
 /// The agent's state from its events; `adopt_session` is the agent's `Adapter::adopts_session`.
 pub fn read(dir: &Path, instance: &str, cwd: &Path, adopt_session: bool) -> Result<Value> {
+    snapshot(dir, instance, cwd, adopt_session, true)
+}
+
+pub(crate) fn snapshot(
+    dir: &Path,
+    instance: &str,
+    cwd: &Path,
+    adopt_session: bool,
+    cache: bool,
+) -> Result<Value> {
     let f = match File::open(dir.join("events")) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(fresh(instance)),
@@ -233,11 +271,12 @@ pub fn read(dir: &Path, instance: &str, cwd: &Path, adopt_session: bool) -> Resu
     };
     let size = f.metadata()?.len();
     let mut s = state::read(dir.join("cursor"));
-    // Older readers do not retain commands (or questions / interruption evidence).
-    // Replay their caches; the event format is unchanged in both directions.
-    if s["cursor"] != 10
+    // Older readers do not retain segments. Replay their caches; the event
+    // format is unchanged in both directions.
+    if s["cursor"] != 11
         || s["inst"] != instance
         || s["offset"].as_u64().is_none_or(|n| n > size)
+        || s["segments"].as_array().is_none_or(Vec::is_empty)
         || ["pending", "other_sessions", "inputs"]
             .iter()
             .any(|k| !s[*k].is_array())
@@ -253,7 +292,7 @@ pub fn read(dir: &Path, instance: &str, cwd: &Path, adopt_session: bool) -> Resu
         ));
     }
     s["fmt"] = fmt;
-    let original = s.clone();
+    let original = cache.then(|| s.clone());
     let start = s["offset"].as_u64().unwrap();
     let mut input = BufReader::new(f);
     input.seek(SeekFrom::Start(start))?;
@@ -270,6 +309,8 @@ pub fn read(dir: &Path, instance: &str, cwd: &Path, adopt_session: bool) -> Resu
             if e["v"] != 1 && e["v"] != 2 {
                 return Err(Error::new(9, "incompatible", "unsupported event format"));
             }
+            // A raw event need not produce a status event, but still dates a lost pen.
+            s["last_record_t"] = e["t"].clone();
             raw::settle(&mut s, e["t"].as_f64().unwrap_or(0.0), cwd);
             if e["v"] == 2 {
                 raw::apply_raw(&mut s, &e, cwd)?;
@@ -283,8 +324,10 @@ pub fn read(dir: &Path, instance: &str, cwd: &Path, adopt_session: bool) -> Resu
     if adopt_session {
         adopt(&mut s, cwd);
     }
-    raw::settle(&mut s, crate::now(), cwd);
-    if s != original {
+    let now = crate::now();
+    raw::settle(&mut s, now, cwd);
+    trim_segments(&mut s, now);
+    if original.is_some_and(|old| old != s) {
         state::write(&dir.join("cursor"), &s)?
     }
     Ok(s)
@@ -311,6 +354,7 @@ pub(crate) fn observe_transcript(
     if needs_transcript && let Some(t) = adapter.transcript_interrupt(s) {
         update(s, &json!({"ev":"Interrupt", "t":t}));
     }
+    trim_segments(s, crate::now());
     if *s != original {
         state::write(&dir.join("cursor"), s)?;
     }

@@ -93,6 +93,7 @@ corral 启动的每个 agent，**它的栏位进程和 agent 进程的命令行�
 corral status <名字>
 corral keys <名字> esc
 corral ls
+corral history [--since <Unix 秒>]  # 最近 24 小时的状态段，含已退出的 agent；当前状态看 status
 corral where <名字>
 corral attach --wait <名字>
 corral pause <名字>

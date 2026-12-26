@@ -1199,6 +1199,7 @@ pub fn worker() -> i32 {
             .ok_or_else(|| Error::new(1, "usage", "missing name"))?;
         let (name, lock) = state::acquire(name, cfg["unique"] == true)?;
         let dir = state::dir(&name)?;
+        crate::history::archive(&name, &dir);
         for file in state::FILES {
             if *file != "lock" && *file != state::STOP_LOCK {
                 let _ = fs::remove_file(dir.join(file));
