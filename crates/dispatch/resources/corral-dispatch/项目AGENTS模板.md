@@ -42,7 +42,7 @@ corral-dispatch 技能只管「怎么派」。要让主控在你描述完任务�
 
 - **Claude Code 读的是 CLAUDE.md。** 项目里只有 AGENTS.md 时，建一个软链接 `ln -s AGENTS.md CLAUDE.md`，两家就读同一份。
 - **第一次会弹信任框。** 新项目第一次开主控（Claude Code）、第一次开 Codex，都会问「是否信任这个目录」。agent 在 corral 里会一直停在「启动中」，要你运行 `corral attach <名字>` 去点，再按 Ctrl-] 断开。Codex 把信任记在主仓库目录上，所以同一个仓库以后的 worktree 应该不会再问（还没实测）。
-- **开主控**：先 `corral start <项目>/main --cwd <仓库> -- claude`，再 `corral attach <项目>/main` 接进去，描述任务后说「开始」。
+- **开主控**：先 `corral start <项目>/main --label role=controller --cwd <仓库> -- claude`，再 `corral attach <项目>/main` 接进去，描述任务后说「开始」。不带 `--label role=controller` 的话，paddock 认不出它是主控，派出去的 agent 归不到它名下。
 - **项目文档**：有背景、设计这类文档的，在 AGENTS.md 里列出来，主控写任务文件时会把它们放进「先读」。
 
 ## 4. 实测（2026-09-19）
