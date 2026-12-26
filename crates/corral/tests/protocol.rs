@@ -757,6 +757,80 @@ fn hook_is_fail_open_and_sandbox_public_commands_leave_no_state() {
     }
 }
 #[test]
+fn start_repairs_missing_helper_target_for_an_already_running_agent() {
+    let lab = Lab::new();
+    let helper = lab.root.path().join("pens/.runtime/helper");
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    let old = lab.root.path().join("old-corral");
+    common::copy_exe(&lab.core, &old);
+    std::os::unix::fs::symlink(&old, &helper).unwrap();
+    lab.recognized();
+    assert_eq!(fs::read_link(&helper).unwrap(), old);
+    let dir = lab.root.path().join("pens/lab/main");
+    let meta: Value = serde_json::from_slice(&fs::read(dir.join("meta.json")).unwrap()).unwrap();
+    let settings: Value = serde_json::from_str(meta["argv"][2].as_str().unwrap()).unwrap();
+    let hook = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+
+    fs::remove_file(&old).unwrap();
+    let start = lab.json(&["start", "lab/main-1", "--", "/bin/cat"]);
+    let current = fs::canonicalize(&lab.core).unwrap();
+    assert_eq!(fs::read_link(&helper).unwrap(), current);
+    let warnings = start["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{start}");
+    let text = warnings[0].as_str().unwrap();
+    assert!(text.contains(old.to_str().unwrap()), "{text}");
+    assert!(text.contains("不在"), "{text}");
+    assert!(text.contains(current.to_str().unwrap()), "{text}");
+
+    // Run the command handed to the first instance before the old program disappeared.
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", hook])
+        .env_clear()
+        .env("HOME", lab.root.path())
+        .env("CORRAL_HOME", lab.root.path().join("pens"))
+        .env("CORRAL_EVENTS", dir.join("events"))
+        .env("CORRAL_INSTANCE", meta["instance"].as_str().unwrap())
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(
+        child.stdin.take().unwrap(),
+        &json!({"session_id":"main","cwd":"/tmp","transcript_path":"t"}),
+    )
+    .unwrap();
+    assert!(child.wait().unwrap().success());
+    let status = lab.json(&["status", "lab/main"]);
+    assert_eq!(status["instance"], meta["instance"]);
+    assert_eq!(status["last_event"], "SessionStart", "{status}");
+}
+
+#[test]
+fn start_only_warns_and_replaces_a_helper_when_it_cannot_execute() {
+    let lab = Lab::new();
+    let helper = lab.root.path().join("pens/.runtime/helper");
+    let start = |name| lab.json(&["start", name, "--", "/bin/cat"]);
+    let current = fs::canonicalize(&lab.core).unwrap();
+    assert!(start("lab/main").get("warnings").is_none());
+    assert_eq!(fs::read_link(&helper).unwrap(), current);
+
+    let old = helper.with_file_name("old-corral");
+    common::copy_exe(&lab.core, &old);
+    fs::remove_file(&helper).unwrap();
+    std::os::unix::fs::symlink("old-corral", &helper).unwrap();
+    assert!(start("lab/main-1").get("warnings").is_none());
+    assert_eq!(fs::read_link(&helper).unwrap(), PathBuf::from("old-corral"));
+
+    fs::set_permissions(old, fs::Permissions::from_mode(0o600)).unwrap();
+    let result = start("lab/main-2");
+    assert_eq!(fs::read_link(&helper).unwrap(), current);
+    let warning = result["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("old-corral"), "{warning}");
+    assert!(warning.contains("不可执行"), "{warning}");
+}
+
+#[test]
 fn injected_hooks_use_the_namespace_entry_and_adapter_arguments_are_preserved() {
     let lab = Lab::new();
     let fake = lab.root.path().join("claude");

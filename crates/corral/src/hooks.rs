@@ -3,10 +3,10 @@
 // in R8).
 use serde_json::{Value, json};
 use std::{
-    fs::OpenOptions,
-    io::{Read, Write},
+    fs::{self, OpenOptions},
+    io::{self, Read, Write},
     os::unix::fs::OpenOptionsExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 pub fn run(event: &str) {
     if let Some((kind, event)) = event.split_once(':') {
@@ -141,7 +141,46 @@ pub(crate) fn questions(input: &Value) -> Option<Value> {
     result["truncated"] = json!(truncated);
     Some(result)
 }
-pub(crate) fn helper(target: &Path, switch: bool) -> crate::Result<std::path::PathBuf> {
+
+fn broken_helper(path: &Path) -> Option<(PathBuf, &'static str)> {
+    let old = fs::read_link(path).ok()?;
+    let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    let reason = if unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0 {
+        if fs::metadata(path).ok()?.is_file() {
+            return None;
+        }
+        "程序不可执行"
+    } else {
+        match io::Error::last_os_error().raw_os_error() {
+            Some(libc::ENOENT | libc::ENOTDIR) => "程序已不在",
+            Some(libc::EACCES | libc::ELOOP) => "程序不可执行",
+            _ => return None,
+        }
+    };
+    Some((old, reason))
+}
+
+pub(crate) fn start_helper() -> crate::Result<(PathBuf, Option<String>)> {
+    let target = crate::executable()?;
+    let path = helper(&target, false)?;
+    let mut warning = None;
+    if broken_helper(&path).is_some() {
+        // Serialize repairs with other starts and ranch deploy, without creating a lock file.
+        let dir = fs::File::open(path.parent().unwrap())?;
+        dir.lock()?;
+        if let Some((old, reason)) = broken_helper(&path) {
+            helper(&target, true)?;
+            warning = Some(format!(
+                "共用 helper 原指向 {}，{reason}，已换到 {}",
+                old.display(),
+                target.display()
+            ));
+        }
+    }
+    Ok((path, warning))
+}
+
+pub(crate) fn helper(target: &Path, switch: bool) -> crate::Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, symlink};
     let root = std::path::absolute(crate::state::home())?;
     let dir = root.join(".runtime");
@@ -158,7 +197,7 @@ pub(crate) fn helper(target: &Path, switch: bool) -> crate::Result<std::path::Pa
             return Err(e.into());
         }
     } else if let Err(e) = symlink(target, &path)
-        && e.kind() != std::io::ErrorKind::AlreadyExists
+        && e.kind() != io::ErrorKind::AlreadyExists
     {
         return Err(e.into());
     }

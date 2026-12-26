@@ -278,7 +278,7 @@ pub fn env(program: &str, cwd: &str) -> Vec<(String, String)> {
 }
 /// The program a global hook file runs: the namespace's helper when it is this corral, so the
 /// agent's hooks follow `corral upgrade` like the others; otherwise this corral itself, since
-/// a helper left by an older corral may not know the hook (the helper only moves on upgrade).
+/// a working helper left by an older corral may not know the hook.
 fn helper() -> String {
     let exe = crate::executable().ok();
     let link = std::path::absolute(crate::state::home())
@@ -303,11 +303,16 @@ pub fn quit_steps(kind: &str) -> Value {
 }
 /// The command line the pen starts: the program, its hook arguments, the user's arguments and
 /// the first prompt.
-pub fn argv(argv: &[String], dir: &Path, prompt: Option<&str>) -> Result<Vec<String>> {
+pub fn argv(
+    argv: &[String],
+    dir: &Path,
+    prompt: Option<&str>,
+    helper: &Path,
+) -> Result<Vec<String>> {
     let mut out = vec![argv[0].clone()];
-    let exe = crate::hooks::helper(&crate::executable()?, false)?;
     let helper = shell_words::quote(
-        exe.to_str()
+        helper
+            .to_str()
             .ok_or_else(|| crate::Error::new(1, "error", "non UTF-8 helper path"))?,
     )
     .into_owned();
