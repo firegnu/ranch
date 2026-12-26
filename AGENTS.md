@@ -33,7 +33,7 @@ ranch 是 corral 等“每台机器、每个用户只能有一份”的运行时
 - 这个项目的开发任务由主控（`ranch/main`）拆开，派给别的 agent 做。主控负责拆任务、写任务文件、审查、合并，不自己写功能代码。分派时按 corral-dispatch 技能做（用户 10-17，R15；之前是主控自己实现）。
 - 被委派的 agent（任务文件里写明了身份）照任务文件做，不再往下派。
 - 需求单只写用户要的结果，写好给用户看过再派；验收照抄用户原话，不补验收点。主控觉得该加的，列出来问用户。
-- agent 名字以 `ranch/dev-` 开头；任务文件放 `docs/任务/`；每个任务一个分支，worktree 放 `../ranch-worktrees/<分支>`，交叉审查用 detached worktree `../ranch-worktrees/review-<分支>`。
+- agent 名字以 `ranch/dev-` 开头；任务文件放 `docs/任务/`；每个任务一个分支，worktree 放 `../ranch-worktrees/<分支>`，交叉审查用 detached worktree `../ranch-worktrees/review-<分支>`。开 agent 时加 `--label task=<编号>`（如 `task=R64`，交叉审查的也加），paddock 的总览页靠它画出派出去的 agent。
 - 做的人合并前自查，在任务文件末尾写「完成记录」：做了什么、验证了什么、拿主意的地方、没做的事。
 - 审查：主控审查每个任务。
 - 合并：审查通过后本地合并进 main，再推送到 `origin`（`github.com/firegnu/ranch`，public，不加许可证）。推送前用 gitleaks、trufflehog 查，确认没有密钥、截图和私人数据。
