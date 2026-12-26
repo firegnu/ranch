@@ -8,14 +8,15 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/b1b4b8c`（12-26，R62，共用 helper 指的程序没了时，`ranch deploy` 和 `corral start` 都会换好，没断的不动；corral、ranch 程序变了，技能、插件没变，pony 没重启）。共用 helper 仍指 `versions/b2f6477/bin/corral`（12-26 换的，原来指的 `0f7cd08` 目录被删了；R61、R62 没改钩子，不用换），所以 `b2f6477` 目录不能删。退回：`~/.local/share/ranch/versions/b1b4b8c/bin/ranch deploy 02d2060`。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/1f51ca6`（12-26，R63，`corral status`、`wait` 加只读字段 `failure`，给出 agent 出错停下的原因；Codex、pi、omp 也认得出出错停下；只有 corral 程序变了，技能、插件没变，pony 没重启）。共用 helper 也指 `versions/1f51ca6/bin/corral`（R63 改了钩子，部署时一起换的），所以这个目录不能删。那次部署前已在跑的 canter 要重开或 `corral upgrade` 才有出错原因。退回：`~/.local/share/ranch/versions/1f51ca6/bin/ranch deploy b1b4b8c`，helper 不用退。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `b1b4b8c`（12-26，R62，共用 helper 指的程序没了时，`ranch deploy` 和 `corral start` 都会换好，没断的不动；corral、ranch 程序变了，技能、插件没变，pony 没重启）。
 - 上一版 `02d2060`（12-26，R61，加只读命令 `corral history`，查最近 24 小时每个 agent 的状态段，停掉的存在 `~/.corral/.history/`；只有 corral 程序变了，技能、插件没变，pony 没重启）。
 - 上一版 `b2f6477`（12-26，R60，`corral ls`、`corral status` 加只读字段 `started_by`，给出是哪个 agent 开的；只有 corral 程序变了，技能、插件没变，pony 没重启）。那次部署后新开的 agent 才有这条记录，之前开的是 `null`。
 - 上一版 `c21fb1f`（12-12，R59，corral 给配了 UserPromptSubmit 钩子的 canter 送话不再误报 not_delivered；只有 corral 程序变了，pony 没重启）。修好的翻译跑在每个 agent 的 pen 里：那次部署前已在跑的 canter 要重开或 `corral upgrade` 才生效。
 - 上一版 `42f3477`（11-23，corral 技能 description 删掉 "even if you are Claude Code or Codex yourself"：agy 拒收这种措辞，报 429；只有 corral 程序变了，三份 corral 技能已重装，pony 没重启）。
 - 上一版 `b02679a`（11-11，R58，pony 在 Slack 上回答 canter 的提问框、给批准框「允许这一次」和计划批准；corral 加 `corral answer`；corral、pony 程序变了，技能没变，pony 已重启）。Slack 应用已打开交互（Interactivity）。共用 helper 指 `versions/0f7cd08/bin/corral`（R58 没改钩子，不用换）。canter 要用新版 pen（部署后新开，或 `corral upgrade`）才能在 Slack 上答；旧 pen 的 canter，pony 照旧说「请回电脑处理」。canter 主控的频道还没绑（`#canter` 绑的 canter 仓库主控是 Claude Code）。退回：`~/.local/share/ranch/versions/b02679a/bin/ranch deploy 0f7cd08`。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
 - 再上一版 `0f7cd08`（11-11，R57e，canter 干活时经公开接口插话）。再上一版 `864d900`（11-09，R57b，`corral send --steer` 干活时插话）、`d20e05f`（11-03，R56 后续：技能说明改成 canter `--yolo` 不套自带沙箱）、`5f065af`（11-03，R56b + R56c，corral、pony、派活表接 canter）、`f4a9a29`（10-28，R55，派活技能要求 `corral start` 单独一条运行）、`2867360`（10-25，R51 + R52，`corral stop` 与 `ls` 用 stop.lock 协调；部署前已在跑的 agent 仍用旧 pen，对它们 stop 和 ls 同时跑仍可能丢退出记录）、`78cdf10`（10-24，R48g2，pony 在 Slack 上回答 Kimi 的提问框、批准框）、`25b4598`（10-24，R48f，Kimi 能套 `dev` 墙）、`03c265e`（10-24，R50b，`corral terminal-colors`）、`8a6b239`（10-24，R48e）、`5abf1f8`（10-24，R48d，Kimi 进派活表、题目给 pony）、`0232198`（10-24，R48c，Kimi 基本接入；本机 `~/.kimi-code/config.toml` 装了 corral 的标记块）、再上一版 `dd4d661`（10-23，R47c + R47d）、`dd02e36`（R47c）、`a04f7dd`（R47a + R47b）。本机派活表写了 `kimi` 的段时，退到 R48d 之前要先删掉这些段（见 CONTRACT）。再往前退回用 `versions/b02679a/bin/ranch deploy <版本>`，它会按程序内容列出要做的事；helper 退到 R47c（`dd02e36`）之前时，pony 拿不到原始命令，只是不给 Bash 的「允许」按钮，一般不用退 helper；退到 R43（`2d63ee1`）之前的版本时，helper 要另外用旧版 corral 对一个 `/bin/cat` 测试 agent 做 `corral upgrade`。
-- 旧版本目录按规矩都保留、不删。但 12-26 13:27 发现只剩 `b2f6477` 和 `c21fb1f`（之后新装了 `02d2060`、`b1b4b8c`），更早的都没了，谁删的没查到。下面和上面写的退回办法，凡是要用更早版本的，都要先从那个提交重新打包。helper 指着的版本被删时，所有在跑的 agent 报不了状态（钩子报 `helper: No such file or directory`），新开任意一个 agent 就会自动换好（R62），也可以照下面「共用的 helper」那条手动换，不用重开 agent。
+- 旧版本目录按规矩都保留、不删。但 12-26 13:27 发现只剩 `b2f6477` 和 `c21fb1f`（之后新装了 `02d2060`、`b1b4b8c`、`1f51ca6`），更早的都没了，谁删的没查到。下面和上面写的退回办法，凡是要用更早版本的，都要先从那个提交重新打包。helper 指着的版本被删时，所有在跑的 agent 报不了状态（钩子报 `helper: No such file or directory`），新开任意一个 agent 就会自动换好（R62），也可以照下面「共用的 helper」那条手动换，不用重开 agent。
 - 技能：corral 技能（`corral install-skills`）和 corral-dispatch 技能（`ranch dispatch install-skills`）装在 `~/.claude/skills/`、`~/.agents/skills/`、`~/.gemini/config/skills/`；技能内容编进程序，改技能要先打新版本再重装。
 - 全局插件：amp 在 `~/.config/amp/plugins/corral.ts`；agy 在 `~/.gemini/config/plugins/corral/`。两个 `integration status` 都是 same。
 - pony：launchd 用户服务 `local.ranch.pony`（`~/Library/LaunchAgents/local.ranch.pony.plist`）；配置和凭证在 `~/.pony`（目录 0700、凭证 0600），直连 Slack 不用代理；工作区里只有用户一人；绑了哪些频道看 `pony status`。
@@ -24,7 +25,7 @@
 ## 部署时要记得
 
 - 部署由用户在普通终端里跑 `~/.local/share/ranch/versions/<新版本>/bin/ranch deploy <新版本>`；主控先跑 `--dry-run` 给用户看计划，事后核对链接、`deploys.jsonl`、`pony status`。
-- 共用的 `~/.corral/.runtime/helper` 指 `versions/b2f6477/bin/corral`（12-26 随 `corral upgrade` 换），`ranch deploy` 不会跟着换。改了钩子代码（`hooks.rs`）的版本要换：部署后在普通终端跑 `corral start ranch/test-helper --label role=test -- /bin/cat`、`corral upgrade ranch/test-helper`、`corral stop ranch/test-helper`，不动用户的 agent。
+- 共用的 `~/.corral/.runtime/helper` 指 `versions/1f51ca6/bin/corral`（12-26 随 `corral upgrade` 换），`ranch deploy` 不会跟着换。改了钩子代码（`hooks.rs`）的版本要换：部署后在普通终端跑 `corral start ranch/test-helper --label role=test -- /bin/cat`、`corral upgrade ranch/test-helper`、`corral stop ranch/test-helper`，不动用户的 agent。
 - 部署前起的 pen 还是旧版，只对新开的 agent 生效；没跑过 `corral upgrade --all`。
 - pony 换程序要 `kickstart`、plist 变了要 `pony service install --yes`：`ranch deploy` 会自己判断、自己做。它在重装服务时如果被 Ctrl-C 打断，重跑不会自动把服务装回来，要手动跑目标版本的 `pony service install --yes`。
 - fence 用的 node 是 `~/.nvm/versions/node/v24.13.1/bin/node`，这个版本不能卸；srt 0.0.80。
@@ -43,9 +44,9 @@
 
 ## 还没派的草稿
 
-- `docs/任务/R64-corral认出正在自动重试.md`：能看出 agent 正在自动重试；等 R63 部署后再定做不做。
-- `docs/任务/R65-codex子代理发话算成主会话新输入.md`：用户切到 Codex 子代理里发话，会清掉主会话的出错原因；等 R63 部署后再定做不做。
-- `docs/任务/R66-看标题认出codex子代理的批准框.md`：没关批准的 Codex，主会话停了、子代理的批准框还开着时，发话可能误点同意（老问题）；等 R63 部署后再定做不做。
+- `docs/任务/R64-corral认出正在自动重试.md`：能看出 agent 正在自动重试；R63 已部署，做不做等用户定。
+- `docs/任务/R65-codex子代理发话算成主会话新输入.md`：用户切到 Codex 子代理里发话，会清掉主会话的出错原因；R63 已部署，做不做等用户定。
+- `docs/任务/R66-看标题认出codex子代理的批准框.md`：没关批准的 Codex，主会话停了、子代理的批准框还开着时，发话可能误点同意（老问题）；R63 已部署，做不做等用户定。
 - `docs/任务/R39-pony后续想法.md`：pony 后续各条，按档排好，各条写了什么时候再做；手机上答确认框那条已由 R46、R47a–R47d 做完。
 - `docs/任务/R40b-pony-setup新机器一条命令装好.md`：新机器上 `pony setup`，要给别的机器装 pony 时再做。
 - `docs/任务/R17c-Linux上验sandbox.md`：5090 上验 sandbox，暂缓（用户 10-19：「先不做R17c了，先把全部的在macos上跑通」）。
