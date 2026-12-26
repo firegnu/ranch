@@ -508,7 +508,7 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
     let op = args.first().map(String::as_str).unwrap_or("");
     if matches!(op, "--help" | "-h") {
         println!(
-            "corral start|send|keys|status|wait|reply|where|ls|read|attach|stop|pause|resume|upgrade|recover|after|guide|install-skills|integration|terminal-colors"
+            "corral start|send|keys|status|wait|reply|where|ls|read|attach|stop|pause|resume|upgrade|recover|after|guide|install-skills|integration|terminal-colors|quota"
         );
         println!("corral history [--since UNIX_SECONDS]");
         return Ok(None);

@@ -80,7 +80,8 @@ fn provider(name: &str, sample: Sample, now: f64) -> Value {
             .resets_at
             .map(|t| t as f64)
             .or_else(|| w.minutes.map(|m| w.at + m as f64 * 60.0));
-        if end.is_some_and(|t| now >= t) {
+        let future_cache = matches!(name, "claude" | "agy") && w.at > now;
+        if future_cache || end.is_some_and(|t| now >= t) {
             w.used_percent = None;
             w.resets_at = None;
         }

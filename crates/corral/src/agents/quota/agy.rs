@@ -18,6 +18,12 @@ struct Cache {
     windows: Option<Vec<Window>>,
 }
 
+impl Cache {
+    fn fresh(&self, now: f64) -> bool {
+        (0.0..INTERVAL).contains(&(now - self.checked))
+    }
+}
+
 fn spawn() -> io::Result<()> {
     let mut worker = Command::new(crate::executable()?);
     worker
@@ -44,7 +50,7 @@ pub(super) fn read(now: f64) -> Sample {
         return Ok(vec![]);
     }
     let cache = cached::<Cache>(CACHE);
-    if !matches!(&cache,Ok(Some(c)) if now - c.checked < INTERVAL) {
+    if !matches!(&cache, Ok(Some(c)) if c.fresh(now)) {
         spawn().map_err(|_| ())?;
     }
     match cache {
@@ -61,20 +67,19 @@ pub(crate) fn refresh() -> crate::Result<()> {
     };
     // Several simultaneous queries can have seen the same stale file.
     let previous = cached::<Cache>(CACHE).ok().flatten();
-    if previous
-        .as_ref()
-        .is_some_and(|p| crate::now() - p.checked < INTERVAL)
-    {
+    if previous.as_ref().is_some_and(|p| p.fresh(crate::now())) {
         return Ok(());
     }
     let Some(program) = integration::find("agy") else {
         return Ok(());
     };
     let bytes = integration::output(
-        &program,
-        &["usage", "--json"],
+        Command::new(&program)
+            .args(["usage", "--json"])
+            .stdin(Stdio::null()),
         Duration::from_secs(15),
         1 << 20,
+        true,
     );
     let checked = crate::now();
     let windows = bytes

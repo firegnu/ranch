@@ -3,6 +3,32 @@
 use super::{Adapter, Launch};
 use crate::Result;
 use serde_json::{Value, json};
+use std::{path::PathBuf, process::Command};
+
+// A linked worktree and its main checkout share the latter's local settings.
+// Outside a repo Claude starts at cwd. An unresolved Git marker is ambiguous.
+fn project_root(launch: &Launch) -> Option<PathBuf> {
+    for dir in launch.cwd.ancestors() {
+        if !dir.join(".git").try_exists().ok()? {
+            continue;
+        }
+        let out = Command::new("git")
+            .env_clear()
+            .env("HOME", launch.env.get("HOME")?)
+            .env("PATH", launch.env.get("PATH")?)
+            .current_dir(launch.cwd)
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .output()
+            .ok()?;
+        let mut git = PathBuf::from(std::str::from_utf8(&out.stdout).ok()?.strip_suffix('\n')?);
+        if !out.status.success() || !git.is_absolute() || git.file_name()? != ".git" {
+            return None;
+        }
+        git.pop();
+        return Some(git);
+    }
+    Some(launch.cwd.to_owned())
+}
 
 fn status_line(launch: &Launch) -> Option<String> {
     // Claude 2.1.358 uses only the last --settings. Leave explicit overrides alone.
@@ -15,6 +41,7 @@ fn status_line(launch: &Launch) -> Option<String> {
         return None;
     }
     let project = launch.cwd.join(".claude");
+    let main = project_root(launch)?.join(".claude");
     let user = match launch
         .env
         .get("CLAUDE_CONFIG_DIR")
@@ -23,11 +50,12 @@ fn status_line(launch: &Launch) -> Option<String> {
         Some(path) => launch.cwd.join(path),
         None => launch.cwd.join(launch.env.get("HOME")?).join(".claude"),
     };
-    for path in [
+    let local = (main != project).then(|| main.join("settings.local.json"));
+    for path in local.into_iter().chain([
         project.join("settings.local.json"),
         project.join("settings.json"),
         user.join("settings.json"),
-    ] {
+    ]) {
         let Some(settings) = super::quota::read_json::<Value>(&path, 0).ok()? else {
             continue;
         };
@@ -35,11 +63,14 @@ fn status_line(launch: &Launch) -> Option<String> {
             continue;
         };
         let original = line["command"].as_str().filter(|s| !s.trim().is_empty())?;
+        let exe = crate::executable().ok()?;
+        let supervisor = shell_words::quote(exe.to_str()?);
         // A sentinel keeps trailing newlines through command substitution. The helper
-        // may still point at an older binary, so only the user's command owns stdout.
+        // runs under a deadline. Redirect the entire background pipeline, including
+        // its writer, so only the user's command holds the status line open.
         return Some(format!(
             r#"__corral_input=$(/bin/cat; printf .)
-printf '%s' "${{__corral_input%.}}" | {} __quota-save >/dev/null 2>&1 || :
+(printf '%s' "${{__corral_input%.}}" | {supervisor} __quota-run {}) </dev/null >/dev/null 2>&1 &
 printf '%s' "${{__corral_input%.}}" | (
 {original}
 )"#,

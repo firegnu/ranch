@@ -2,7 +2,14 @@ use super::{Sample, Window, cached, percent, prepare};
 use crate::agents::transcript;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, io::Read, path::Path};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::{BufRead, BufReader, Read},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 const CACHE: &str = "claude.json";
 
@@ -16,6 +23,35 @@ struct Snapshot {
 struct Limit {
     used_percentage: Option<f64>,
     resets_at: Option<i64>,
+}
+
+// /resume changes the transcript before a new sample arrives. The last start
+// must belong to this agent and session, and precede the assistant reply.
+fn session_start(session: &str) -> Option<f64> {
+    let instance = env::var("CORRAL_INSTANCE").ok()?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(env::var_os("CORRAL_EVENTS")?)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mut started = None;
+    for line in BufReader::new(file.take(meta.len())).lines() {
+        let line = line.ok()?;
+        if !line.contains("SessionStart") {
+            continue;
+        }
+        let event: Value = serde_json::from_str(&line).ok()?;
+        if event["ev"] == "SessionStart" && event["inst"] == instance {
+            started = event["t"]
+                .as_f64()
+                .filter(|_| event["session_id"] == session);
+        }
+    }
+    started
 }
 
 // Permission mode changes redraw the status line with the same sample. Anchor it
@@ -34,7 +70,14 @@ fn reply_time(input: &Value) -> Option<f64> {
             && record["isSidechain"] != true
             && record["sessionId"] == session
         {
-            return transcript::timestamp(record["timestamp"].as_str()?);
+            // Interrupted streams and ordinary API errors leave the old limits in place.
+            if record["message"]["stop_reason"].is_null()
+                || (record["isApiErrorMessage"] == true && record["apiErrorStatus"] != 429)
+            {
+                return None;
+            }
+            let at = transcript::timestamp(record["timestamp"].as_str()?)?;
+            return (at <= crate::now() && at > session_start(session)?).then_some(at);
         }
     }
     None
@@ -67,8 +110,18 @@ pub(crate) fn save() -> crate::Result<()> {
     }
     let dir = prepare()?;
     let lock = fs::File::open(&dir)?;
-    lock.lock()?;
-    if !matches!(cached::<Snapshot>(CACHE),Ok(Some(old)) if old.at >= at) {
+    let until = Instant::now() + Duration::from_millis(200);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => return Ok(()),
+        }
+    }
+    if !matches!(cached::<Snapshot>(CACHE), Ok(Some(old)) if old.at >= at && old.at <= crate::now())
+    {
         crate::state::write(&dir.join(CACHE), &json!(Snapshot { at, limits }))?;
     }
     Ok(())

@@ -14,7 +14,9 @@ struct Lab(tempfile::TempDir);
 
 impl Lab {
     fn new() -> Self {
-        Self(tempfile::tempdir_in("/tmp").unwrap())
+        let lab = Self(tempfile::tempdir_in("/tmp").unwrap());
+        fs::write(lab.root().join("events"), start_event(1704067200.0)).unwrap();
+        lab
     }
     fn root(&self) -> &Path {
         self.0.path()
@@ -46,6 +48,18 @@ impl Lab {
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     }
+}
+
+#[test]
+fn top_level_help_lists_quota() {
+    let out = Lab::new().corral().arg("--help").output().unwrap();
+    assert!(out.status.success());
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .split(['|', ' ', '\n'])
+            .any(|s| s == "quota")
+    );
 }
 
 #[test]
@@ -144,7 +158,10 @@ fn codex_uses_the_latest_sample_across_tails_and_expires_each_window() {
 
 impl Lab {
     fn settings(&self, args: &[&str]) -> Value {
-        let cwd = self.root().join("project");
+        self.settings_at("project", args)
+    }
+    fn settings_at(&self, dir: &str, args: &[&str]) -> Value {
+        let cwd = self.root().join(dir);
         fs::create_dir_all(&cwd).unwrap();
         self.program(
             "claude",
@@ -200,6 +217,8 @@ impl Lab {
 fn render(lab: &Lab, command: &str, body: &str, code: i32) -> Vec<u8> {
     let mut child = lab
         .command("/bin/sh")
+        .env("CORRAL_INSTANCE", "test")
+        .env("CORRAL_EVENTS", lab.root().join("events"))
         .args(["-c", command])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -248,6 +267,59 @@ fn claude_wraps_only_an_existing_command_in_settings_order() {
 }
 
 #[test]
+fn claude_prefers_main_repo_local_settings_even_in_linked_worktree_subdirectories() {
+    let lab = Lab::new();
+    for args in [
+        vec!["init", "-q", "main"],
+        vec![
+            "-C",
+            "main",
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "test",
+        ],
+        vec![
+            "-C",
+            "main",
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            "../linked",
+        ],
+    ] {
+        let out = Command::new("git")
+            .env_clear()
+            .env("HOME", lab.root())
+            .current_dir(lab.root())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    lab.config("cfg/settings.json", "echo user");
+    lab.config("main/.claude/settings.local.json", "echo main");
+    for dir in ["main/sub", "linked", "linked/sub"] {
+        lab.config(&format!("{dir}/.claude/settings.local.json"), "echo cwd");
+        let settings = lab.settings_at(dir, &[]);
+        let command = settings["statusLine"]["command"].as_str().unwrap();
+        assert_eq!(render(&lab, command, "{}", 0), b"main\n", "{dir}");
+    }
+    fs::write(lab.root().join("linked/.git"), "gitdir: missing\n").unwrap();
+    assert!(
+        lab.settings_at("linked/sub", &[])
+            .get("statusLine")
+            .is_none()
+    );
+}
+
+#[test]
 fn user_status_line_survives_storage_error_missing_helper_and_old_helper() {
     let lab = Lab::new();
     lab.config(
@@ -281,12 +353,131 @@ fn user_status_line_survives_storage_error_missing_helper_and_old_helper() {
 
 fn status_input(lab: &Lab, second: u8) -> String {
     let path = lab.root().join(format!("sample-{second}.jsonl"));
-    let record = json!({"type":"assistant","sessionId":"private","timestamp":format!("2024-01-01T00:00:{second:02}.123Z"),"message":{"content":"private"}});
+    let record = json!({"type":"assistant","sessionId":"private","timestamp":format!("2024-01-01T00:00:{second:02}.123Z"),"message":{"content":"private","stop_reason":"end_turn"}});
     let trailing = json!({"type":"attachment","data":"x".repeat(70000)});
     fs::write(&path, format!("{record}\n{trailing}\n")).unwrap();
     json!({"session_id":"private","transcript_path":path,"cost":{"total_api_duration_ms":5555},
         "rate_limits":{"five_hour":{"used_percentage":second,"resets_at":4102444800_i64,"ignore":"private"},
         "seven_day":null},"cwd":"private"}).to_string()
+}
+
+fn save(lab: &Lab, body: &str) {
+    let mut child = lab
+        .corral()
+        .arg("__quota-save")
+        .env("CORRAL_INSTANCE", "test")
+        .env("CORRAL_EVENTS", lab.root().join("events"))
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(body.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+fn start_event(t: f64) -> String {
+    format!(
+        "{}\n",
+        json!({"v":1,"ev":"SessionStart","t":t,"inst":"test","session_id":"private"})
+    )
+}
+
+#[test]
+fn claude_requires_a_reply_after_the_latest_session_start() {
+    let lab = Lab::new();
+    let events = lab.root().join("events");
+    let body = status_input(&lab, 2);
+    for boundary in [1704067203.0, 1704067202.123] {
+        fs::write(&events, start_event(1704067200.0) + &start_event(boundary)).unwrap();
+        save(&lab, &body);
+        assert_eq!(lab.quota()["providers"][0]["windows"], json!([]));
+    }
+    fs::remove_file(&events).unwrap();
+    save(&lab, &body);
+    assert_eq!(lab.quota()["providers"][0]["windows"], json!([]));
+    fs::write(&events, start_event(1704067201.0)).unwrap();
+    save(&lab, &body);
+    assert_eq!(
+        lab.quota()["providers"][0]["windows"][0]["at"],
+        1704067202.123
+    );
+}
+
+#[test]
+fn claude_skips_interrupted_replies_and_errors_except_429() {
+    let lab = Lab::new();
+    save(&lab, &status_input(&lab, 1));
+    let sample = || lab.quota()["providers"][0]["windows"][0].clone();
+    let first = sample();
+    assert_eq!(first["at"], 1704067201.123);
+    let body = status_input(&lab, 2);
+    let path = lab.root().join("sample-2.jsonl");
+    for status in [None, Some(400), Some(429)] {
+        let mut msg = json!({"type":"assistant","sessionId":"private","timestamp":"2024-01-01T00:00:02.123Z","message":{"stop_reason":null}});
+        if let Some(code) = status {
+            msg["isApiErrorMessage"] = json!(true);
+            msg["apiErrorStatus"] = json!(code);
+            msg["message"] = json!({"model":"<synthetic>","stop_reason":"end_turn"});
+        }
+        fs::write(&path, format!("{msg}\n")).unwrap();
+        save(&lab, &body);
+        if status == Some(429) {
+            assert_eq!(sample()["at"], 1704067202.123);
+            assert_eq!(sample()["used_percent"], 2.0);
+        } else {
+            assert_eq!(sample(), first, "{status:?}");
+        }
+    }
+}
+
+#[test]
+fn claude_abandons_a_busy_cache_lock() {
+    let lab = Lab::new();
+    // Keep first launch checks by the OS outside the lock deadline measurement.
+    save(&lab, "{}");
+    let dir = lab.root().join("pens/.quota");
+    fs::create_dir_all(&dir).unwrap();
+    let lock = fs::File::open(&dir).unwrap();
+    lock.lock().unwrap();
+    let body = status_input(&lab, 1);
+    thread::scope(|s| {
+        s.spawn(move || {
+            thread::sleep(Duration::from_millis(850));
+            drop(lock);
+        });
+        let start = Instant::now();
+        save(&lab, &body);
+        assert!(start.elapsed() < Duration::from_millis(600));
+    });
+    assert!(!dir.join("claude.json").exists());
+}
+
+#[test]
+fn claude_status_line_neither_waits_for_nor_leaves_a_stuck_helper() {
+    let lab = Lab::new();
+    lab.config("cfg/settings.json", "/bin/cat");
+    let settings = lab.settings(&[]);
+    let command = settings["statusLine"]["command"].as_str().unwrap();
+    fs::remove_file(lab.root().join("pens/.runtime/helper")).unwrap();
+    lab.program(
+        "pens/.runtime/helper",
+        r#"echo $$ > "$HOME/stuck"
+echo unexpected
+exec /bin/sleep 4"#,
+    );
+    let start = Instant::now();
+    assert_eq!(render(&lab, command, "{}\n", 0), b"{}\n");
+    assert!(start.elapsed() < Duration::from_secs(1));
+    wait_until(2, || {
+        fs::read_to_string(lab.root().join("stuck"))
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+            .is_some_and(|pid| unsafe { libc::kill(pid, 0) } == -1)
+    });
 }
 
 #[test]
@@ -305,9 +496,10 @@ fn claude_concurrent_replies_and_idle_redraws_keep_the_newest_reply_time() {
     let expected = json!({"name":"claude","reason":null,"windows":[
         {"id":"five_hour","group":null,"minutes":300,"used_percent":12.0,"resets_at":4102444800_i64,"at":1704067212.123}
     ]});
+    wait_until(3, || lab.quota()["providers"][0] == expected);
     assert_eq!(lab.quota()["providers"][0], expected);
     for body in [&bodies[0], &bodies[11]] {
-        render(&lab, command, body, 0);
+        save(&lab, body);
         assert_eq!(lab.quota()["providers"][0], expected);
     }
     let dir = lab.root().join("pens/.quota");
@@ -338,6 +530,58 @@ fn wait_until(seconds: u64, mut check: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "timed out");
         thread::sleep(Duration::from_millis(30));
     }
+}
+
+#[test]
+fn future_claude_cache_does_not_block_a_new_reply() {
+    let lab = Lab::new();
+    let dir = lab.root().join("pens/.quota");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("claude.json"),
+        json!({"at":4102444800.0,"limits":{
+            "five_hour":{"used_percentage":77.0,"resets_at":4102445800_i64}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let old = lab.quota();
+    save(&lab, &status_input(&lab, 2));
+    // An idle session may redraw a pre-clock-change reply after the fresh save.
+    let redraw = status_input(&lab, 3);
+    let path = lab.root().join("sample-3.jsonl");
+    let text = fs::read_to_string(&path).unwrap().replace("2024-", "2100-");
+    fs::write(path, text).unwrap();
+    save(&lab, &redraw);
+    assert_eq!(
+        lab.quota()["providers"][0]["windows"][0]["at"],
+        1704067202.123
+    );
+    assert!(old["providers"][0]["windows"][0]["used_percent"].is_null());
+    assert!(old["providers"][0]["windows"][0]["resets_at"].is_null());
+}
+
+#[test]
+fn future_agy_cache_is_expired_and_refreshed() {
+    let lab = Lab::new();
+    let dir = lab.root().join("pens/.quota");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("agy.json"),
+        json!({"checked":4102444800.0,"windows":[
+            {"id":"bucket","group":"Models","minutes":300,"at":4102444800.0,
+             "used_percent":77.0,"resets_at":4102445800_i64}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    lab.program("agy",r#"echo '{"command":{"data":{"groups":[{"name":"Models","buckets":[{"id":"bucket","window":"5h","remaining_fraction":0.5}]}]}}}'"#);
+    let old = lab.quota();
+    wait_until(3, || {
+        lab.quota()["providers"][2]["windows"][0]["used_percent"] == 50.0
+    });
+    assert!(old["providers"][2]["windows"][0]["used_percent"].is_null());
+    assert!(old["providers"][2]["windows"][0]["resets_at"].is_null());
 }
 
 #[test]
@@ -416,6 +660,38 @@ echo private >&2
     assert_eq!(&lab.quota()["providers"][2], w);
     fs::remove_file(lab.root().join("agy")).unwrap();
     assert_eq!(lab.quota()["providers"][2]["reason"], "not_installed");
+}
+
+#[test]
+fn agy_reaps_leftover_group_members_on_success_and_failure() {
+    for status in [0, 1] {
+        let lab = Lab::new();
+        lab.program(
+            "agy",
+            &format!(
+                r#"
+/bin/sleep 10 </dev/null >/dev/null 2>&1 &
+echo $! > "$HOME/child"
+echo '{{"command":{{"data":{{"groups":[]}}}}}}'
+exit {status}"#
+            ),
+        );
+        lab.quota();
+        wait_until(4, || lab.root().join("pens/.quota/agy.json").is_file());
+        let pid = fs::read_to_string(lab.root().join("child"))
+            .unwrap()
+            .trim()
+            .parse::<i32>()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(1);
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            if Instant::now() >= until {
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+                panic!("agy exit {status} left its child running");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 #[test]

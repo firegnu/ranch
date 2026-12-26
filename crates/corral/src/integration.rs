@@ -73,7 +73,12 @@ pub(crate) fn find(program: &str) -> Option<PathBuf> {
 
 /// The first non-empty line `program --version` prints, if it succeeds within the timeout.
 fn version(program: &Path) -> Option<String> {
-    let out = output(program, &["--version"], VERSION_TIMEOUT, u64::MAX)?;
+    let out = output(
+        Command::new(program).arg("--version").stdin(Stdio::null()),
+        VERSION_TIMEOUT,
+        u64::MAX,
+        false,
+    )?;
     String::from_utf8_lossy(&out)
         .lines()
         .map(str::trim)
@@ -82,14 +87,12 @@ fn version(program: &Path) -> Option<String> {
 }
 
 pub(crate) fn output(
-    program: &Path,
-    args: &[&str],
+    command: &mut Command,
     timeout: Duration,
     limit: u64,
+    cleanup_group: bool,
 ) -> Option<Vec<u8>> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0)
@@ -105,6 +108,31 @@ pub(crate) fn output(
         let _ = tx.send(out);
     });
     let deadline = Instant::now() + timeout;
+    if cleanup_group {
+        // Descendants may keep stdout open. Observe the leader's exit without
+        // reaping it so its PID can't be reused before we signal the group.
+        let mut exited = false;
+        while Instant::now() < deadline {
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+            if unsafe {
+                libc::waitid(libc::P_PID, group as _, &mut info, flags) == 0
+                    && info.si_pid() == group
+            } {
+                exited = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+        let status = child.wait().ok()?;
+        if !exited || !status.success() {
+            return None;
+        }
+        return rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok();
+    }
     let out = rx.recv_timeout(timeout).ok();
     let mut status = None;
     while out.is_some() && Instant::now() < deadline {

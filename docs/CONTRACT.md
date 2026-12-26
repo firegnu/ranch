@@ -22,12 +22,14 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 - `now` 是查询所在机器的当前时间。`at` 是这份额度的取数时间。两者都是 Unix 秒，可以有小数，前端可用两者之差显示多久前取得。
 - `windows` 只列来源给出的窗口，数量和长度可变。`id` 用 Claude 的窗口名、Codex 的 `primary` 或 `secondary`、agy 的桶名。`group` 是 agy 的模型组名，其他两家为 `null`。`minutes` 是窗口长度，认不出为 `null`。
 - `used_percent` 是已用百分比（0 到 100），agy 由剩余比例换算。`resets_at` 是重置的 Unix 秒。未知的字段为 `null`，不能当成 0。仅在已知时用 100 减去已用百分比得到剩余百分比。
-- 每个窗口单独作废。`now >= resets_at` 时，`used_percent` 和 `resets_at` 一起变为 `null`。没有重置时间时，在 `now >= at + minutes × 60` 时作废。窗口和原来的 `at` 保留。
+- 每个窗口单独作废。`now >= resets_at` 时，`used_percent` 和 `resets_at` 一起变为 `null`。没有重置时间时，在 `now >= at + minutes × 60` 时作废。窗口和原来的 `at` 保留。系统时间回调后，Claude 和 agy 缓存中 `at > now` 的窗口也作废，未来的时间不会阻止 Claude 存新数或 agy 重新取数。
 - 有窗口时 `reason` 为 `null`，包括全部作废的情况。没有窗口时为 `not_installed`（在 PATH 的绝对目录中找不到程序）、`no_data`（尚未取得额度）或 `failed`（取数失败或格式不认识）。
 
 **更新和限制**
 
-- Claude Code 由新版 `corral start` 在启动时接入已有状态行。依次查工作目录的 `.claude/settings.local.json`、`.claude/settings.json` 和用户的 `$CLAUDE_CONFIG_DIR/settings.json`（默认 `~/.claude/settings.json`）。只在本次启动的 `--settings` 里加命令，把原样输入交给原命令，不改配置。没有状态行、设置读不明白、用户自己带 `--settings` 或 `--setting-sources` 时不接。没有订阅额度、还没收到第一次回复、目录未信任、墙内不能写缓存时都可能取不到。随回复更新，从本会话记录末尾最多 1 MiB 取主会话助手回复时间，找不到就不更新。切换权限模式等重绘不会刷新时间。多会话只保留时间最新的一份，停止 agent 后仍可查。
+- Claude Code 由新版 `corral start` 在启动时接入已有状态行。在 Git 仓库中先查主仓库根的 `.claude/settings.local.json`，即使从工作树或子目录启动也一样。再依次查工作目录的 `.claude/settings.local.json`、`.claude/settings.json` 和用户的 `$CLAUDE_CONFIG_DIR/settings.json`（默认 `~/.claude/settings.json`）。遇到 Git 标记却认不准主仓库根、没有状态行、设置读不明白、用户自己带 `--settings` 或 `--setting-sources` 时不接。
+  - 只在本次启动的 `--settings` 里加命令，把原样输入交给原命令，不改配置。存数在后台同时跑，不占状态行输出。缓存锁最多等约 0.2 秒，helper 超过 1 秒就放弃这次。没有订阅额度、还没收到第一次回复、目录未信任、墙内不能写缓存时都可能取不到。
+  - 从本会话记录末尾最多 1 MiB 取主会话助手回复时间。只认有 `message.stop_reason` 的完整回复，出错记录只认 HTTP 429。回复时间必须晚于这个 agent 最近一次 `SessionStart`，读不到事件或核对不上会话时不更新。切换权限模式、打断或 `/resume` 到另一会话不会给旧额度换上新时间。多会话只保留时间最新的一份，停止 agent 后仍可查。
 - Codex 读 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`）里的本机会话，包括在 corral 之外开的。按日期从近到远最多检查 4096 个目录项，在其中最近修改的 8 份记录各读末尾最多 64 KiB，取最后一条带额度的 `token_count`，再按事件时间取最新的一份。没有订阅额度、记录超出范围或格式变化时可能取不到。
 - 没有 agent 在跑时 Claude 和 Codex 不更新。在手机、网页或其他电脑用掉的额度，要等本机下一次收到带额度的回复才看得到。换了账号分不清，可能还显示上一个账号的数。
 - agy 未安装就报 `not_installed`。首次查询或距上次尝试已满 10 分钟时，先返回缓存，由后台运行一次 `agy usage --json`，下次查询可见结果。并发查询不重复取，没人查就不取。agy 用自己的登录联网，15 秒超时。成功时 `at` 取收到结果的时间。失败时保留上次成功的窗口和原时间，没有可用窗口时报 `failed`，10 分钟后再试。
