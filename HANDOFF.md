@@ -46,6 +46,7 @@
 - `docs/任务/R17c-Linux上验sandbox.md`：5090 上验 sandbox，暂缓（用户 10-19：「先不做R17c了，先把全部的在macos上跑通」）。
 - `docs/任务/R17-agent放进sandbox.md`：sandbox 的总任务书，R17a、R17b 已做完，剩 R17c。
 - `docs/任务/R57d-corral区分插话和新一轮.md`、`docs/任务/R57c-pony干活时插话.md`：在 Slack 上插话，搁置（用户 11-09 选「停在 R57b+paddock」）；要做时先 R57d，部署后再 R57c。
+- `docs/任务/R62-helper指着的版本没了要报出来.md`：helper 指的版本被删时，部署时报出来或换掉；等 R61 部署之后再做（用户 12-26），做之前先定做法。
 
 ## 已知没修的（不主动追，碰到再看）
 
