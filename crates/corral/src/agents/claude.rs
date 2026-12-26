@@ -8,7 +8,8 @@ use std::{path::PathBuf, process::Command};
 // A linked worktree and its main checkout share the latter's local settings.
 // Outside a repo Claude starts at cwd. An unresolved Git marker is ambiguous.
 fn project_root(launch: &Launch) -> Option<PathBuf> {
-    for dir in launch.cwd.ancestors() {
+    let cwd = launch.cwd.canonicalize().ok()?;
+    for dir in cwd.ancestors() {
         if !dir.join(".git").try_exists().ok()? {
             continue;
         }
@@ -16,7 +17,7 @@ fn project_root(launch: &Launch) -> Option<PathBuf> {
             .env_clear()
             .env("HOME", launch.env.get("HOME")?)
             .env("PATH", launch.env.get("PATH")?)
-            .current_dir(launch.cwd)
+            .current_dir(&cwd)
             .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
             .output()
             .ok()?;
@@ -25,6 +26,10 @@ fn project_root(launch: &Launch) -> Option<PathBuf> {
             return None;
         }
         git.pop();
+        // Claude does not inherit local settings from a repo rooted at HOME.
+        if git != cwd && git == PathBuf::from(launch.env.get("HOME")?).canonicalize().ok()? {
+            break;
+        }
         return Some(git);
     }
     Some(launch.cwd.to_owned())

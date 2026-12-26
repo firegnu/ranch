@@ -25,8 +25,8 @@ struct Limit {
     resets_at: Option<i64>,
 }
 
-// /resume changes the transcript before a new sample arrives. The last start
-// must belong to this agent and session, and precede the assistant reply.
+// /resume starts the target session again. Background sessions share this
+// instance's events, so only the last start for the current session counts.
 fn session_start(session: &str) -> Option<f64> {
     let instance = env::var("CORRAL_INSTANCE").ok()?;
     let file = fs::OpenOptions::new()
@@ -45,10 +45,11 @@ fn session_start(session: &str) -> Option<f64> {
             continue;
         }
         let event: Value = serde_json::from_str(&line).ok()?;
-        if event["ev"] == "SessionStart" && event["inst"] == instance {
-            started = event["t"]
-                .as_f64()
-                .filter(|_| event["session_id"] == session);
+        if event["ev"] == "SessionStart"
+            && event["inst"] == instance
+            && event["session_id"] == session
+        {
+            started = event["t"].as_f64();
         }
     }
     started

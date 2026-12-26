@@ -305,7 +305,8 @@ fn claude_prefers_main_repo_local_settings_even_in_linked_worktree_subdirectorie
     }
     lab.config("cfg/settings.json", "echo user");
     lab.config("main/.claude/settings.local.json", "echo main");
-    for dir in ["main/sub", "linked", "linked/sub"] {
+    std::os::unix::fs::symlink("main/sub", lab.root().join("link")).unwrap();
+    for dir in ["main/sub", "linked", "linked/sub", "link"] {
         lab.config(&format!("{dir}/.claude/settings.local.json"), "echo cwd");
         let settings = lab.settings_at(dir, &[]);
         let command = settings["statusLine"]["command"].as_str().unwrap();
@@ -317,6 +318,26 @@ fn claude_prefers_main_repo_local_settings_even_in_linked_worktree_subdirectorie
             .get("statusLine")
             .is_none()
     );
+}
+
+#[test]
+fn claude_does_not_inherit_home_repo_local_settings_in_a_subdirectory() {
+    let lab = Lab::new();
+    assert!(
+        Command::new("git")
+            .env_clear()
+            .env("HOME", lab.root())
+            .current_dir(lab.root())
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    lab.config(".claude/settings.local.json", "echo home");
+    lab.config("cfg/settings.json", "echo user");
+    let settings = lab.settings(&[]);
+    let command = settings["statusLine"]["command"].as_str().unwrap();
+    assert_eq!(render(&lab, command, "{}", 0), b"user\n");
 }
 
 #[test]
@@ -404,6 +425,23 @@ fn claude_requires_a_reply_after_the_latest_session_start() {
     assert_eq!(
         lab.quota()["providers"][0]["windows"][0]["at"],
         1704067202.123
+    );
+}
+
+#[test]
+fn claude_background_session_start_does_not_hide_the_current_session() {
+    let lab = Lab::new();
+    save(&lab, &status_input(&lab, 1));
+    let background = start_event(1704067201.5).replace("private", "background");
+    fs::write(
+        lab.root().join("events"),
+        start_event(1704067200.0) + &background,
+    )
+    .unwrap();
+    save(&lab, &status_input(&lab, 2));
+    assert_eq!(
+        lab.quota()["providers"][0]["windows"][0]["used_percent"],
+        2.0
     );
 }
 

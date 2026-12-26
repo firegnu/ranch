@@ -27,9 +27,11 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 **更新和限制**
 
-- Claude Code 由新版 `corral start` 在启动时接入已有状态行。在 Git 仓库中先查主仓库根的 `.claude/settings.local.json`，即使从工作树或子目录启动也一样。再依次查工作目录的 `.claude/settings.local.json`、`.claude/settings.json` 和用户的 `$CLAUDE_CONFIG_DIR/settings.json`（默认 `~/.claude/settings.json`）。遇到 Git 标记却认不准主仓库根、没有状态行、设置读不明白、用户自己带 `--settings` 或 `--setting-sources` 时不接。
+- Claude Code 由新版 `corral start` 在启动时接入已有状态行。按工作目录的真实路径查找 Git 仓库，先查主仓库根的 `.claude/settings.local.json`，即使从工作树或子目录启动也一样。主仓库根是用户主目录且工作目录在别处时，跳过这一处。再依次查工作目录的 `.claude/settings.local.json`、`.claude/settings.json` 和用户的 `$CLAUDE_CONFIG_DIR/settings.json`（默认 `~/.claude/settings.json`）。遇到 Git 标记却认不准主仓库根、没有状态行、设置读不明白、用户自己带 `--settings` 或 `--setting-sources` 时不接。
+  - 查主仓库根时运行的 `git` 没有单独的超时限制，若它卡住，`corral start` 也会一直等。
   - 只在本次启动的 `--settings` 里加命令，把原样输入交给原命令，不改配置。存数在后台同时跑，不占状态行输出。缓存锁最多等约 0.2 秒，helper 超过 1 秒就放弃这次。没有订阅额度、还没收到第一次回复、目录未信任、墙内不能写缓存时都可能取不到。
-  - 从本会话记录末尾最多 1 MiB 取主会话助手回复时间。只认有 `message.stop_reason` 的完整回复，出错记录只认 HTTP 429。回复时间必须晚于这个 agent 最近一次 `SessionStart`，读不到事件或核对不上会话时不更新。切换权限模式、打断或 `/resume` 到另一会话不会给旧额度换上新时间。多会话只保留时间最新的一份，停止 agent 后仍可查。
+  - 从本会话记录末尾最多 1 MiB 取主会话助手回复时间。只认有 `message.stop_reason` 的完整回复，出错记录只认 HTTP 429。回复时间必须晚于这个 agent 当前会话最近一次 `SessionStart`，读不到事件或核对不上会话时不更新。切换权限模式、打断或 `/resume` 到另一会话不会给旧额度换上新时间。多会话只保留时间最新的一份，停止 agent 后仍可查。
+  - 回复紧跟着工具结果到达时，旧额度可能先按新回复的时间存入缓存，随后同一时间的新额度会被跳过，显示可能落后一次回复。
 - Codex 读 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`）里的本机会话，包括在 corral 之外开的。按日期从近到远最多检查 4096 个目录项，在其中最近修改的 8 份记录各读末尾最多 64 KiB，取最后一条带额度的 `token_count`，再按事件时间取最新的一份。没有订阅额度、记录超出范围或格式变化时可能取不到。
 - 没有 agent 在跑时 Claude 和 Codex 不更新。在手机、网页或其他电脑用掉的额度，要等本机下一次收到带额度的回复才看得到。换了账号分不清，可能还显示上一个账号的数。
 - agy 未安装就报 `not_installed`。首次查询或距上次尝试已满 10 分钟时，先返回缓存，由后台运行一次 `agy usage --json`，下次查询可见结果。并发查询不重复取，没人查就不取。agy 用自己的登录联网，15 秒超时。成功时 `at` 取收到结果的时间。失败时保留上次成功的窗口和原时间，没有可用窗口时报 `failed`，10 分钟后再试。
