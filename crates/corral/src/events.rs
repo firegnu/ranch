@@ -78,6 +78,9 @@ fn update(s: &mut Value, e: &Value, adapter: Option<&dyn Adapter>) {
         "UserPromptSubmit" => {
             s.as_object_mut().unwrap().remove("failure");
             s.as_object_mut().unwrap().remove("failure_hint");
+            s.as_object_mut()
+                .unwrap()
+                .remove("turn_had_permission_request");
             s["turn_open"] = json!(true);
             s["state"] = json!("working");
             s["interrupted"] = json!(false);
@@ -99,6 +102,7 @@ fn update(s: &mut Value, e: &Value, adapter: Option<&dyn Adapter>) {
             }
         }
         "PermissionRequest" => {
+            s["turn_had_permission_request"] = json!(true);
             s["state"] = json!("blocked");
             if let Some(v) = e.get("tool_name") {
                 s["last_tool"] = v.clone();
@@ -192,6 +196,9 @@ fn make_main(s: &mut Value, sid: &Value) -> Vec<Value> {
         s.as_object_mut().unwrap().remove("command");
         s.as_object_mut().unwrap().remove("failure");
         s.as_object_mut().unwrap().remove("failure_hint");
+        s.as_object_mut()
+            .unwrap()
+            .remove("turn_had_permission_request");
         s["turn_open"] = json!(false);
         s["main_session"] = sid.clone();
         s["other_sessions"]

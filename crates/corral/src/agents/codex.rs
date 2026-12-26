@@ -55,11 +55,11 @@ impl Adapter for Codex {
     fn transcript_failure(&self, snapshot: &Value) -> Option<Value> {
         use std::io::{BufRead, BufReader, Read, Seek};
 
-        let mut after = snapshot["turn_started"].as_f64()?;
-        // A newer approval dialog must keep blocking send, even after the main turn failed.
-        if snapshot["state"] == "blocked" {
-            after = after.max(snapshot["last_event_t"].as_f64()?);
+        // A child's approval may still be open after another tool hook or a main-turn error.
+        if snapshot["turn_had_permission_request"] == true {
+            return None;
         }
+        let after = snapshot["turn_started"].as_f64()?;
         let (mut file, tail) = super::transcript::tail(snapshot)?;
         for line in tail.rsplit(|b| *b == b'\n') {
             let record: Value = serde_json::from_slice(line).ok()?;

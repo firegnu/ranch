@@ -461,7 +461,7 @@ fn codex_failure_follows_session_start_but_not_child_tool_paths() {
             json!({"session_id":session,"transcript_path":lab.0.path().join("child.jsonl")}),
         );
         let id = lab.reminder("15");
-        codex_failed_turn(&path, session);
+        codex_failed_turn(&path, session, "2024-01-01T00:00:01.123Z");
         let st = lab.json(&["status", "test/work"]);
         assert_eq!(st["state"], "idle", "{session}");
         assert_eq!(st["failure"]["category"], "server");
@@ -473,39 +473,25 @@ fn codex_failure_follows_session_start_but_not_child_tool_paths() {
     }
 }
 
-fn codex_failed_turn(path: &std::path::Path, session: &str) {
+fn codex_failed_turn(path: &std::path::Path, session: &str, timestamp: &str) {
     let header = json!({"type":"session_meta","payload":{"id":session}});
-    let end = json!({"timestamp":"2024-01-01T00:00:01.123Z","type":"event_msg",
+    let end = json!({"timestamp":timestamp,"type":"event_msg",
         "payload":{"type":"task_complete","error":{"codex_error_info":"internal_server_error"}}});
     fs::write(path, format!("{header}\n{end}\n")).unwrap();
 }
 
 #[test]
-fn codex_failure_is_rechecked_after_late_tool_and_permission_hooks() {
+fn codex_failure_is_rechecked_after_late_tool_hooks_without_approval() {
     let lab = Lab::with_kind("codex");
     lab.transcript_turn();
-    codex_failed_turn(&lab.0.path().join("transcript.jsonl"), "main");
+    codex_failed_turn(
+        &lab.0.path().join("transcript.jsonl"),
+        "main",
+        "2024-01-01T00:00:01.123Z",
+    );
     let first = lab.json(&["status", "test/work"]);
     assert_eq!(first["last_event"], "StopFailure");
-    lab.event("PermissionRequest", json!({"tool_name":"Bash"}));
-    let status = lab.json(&["status", "test/work"]);
-    let wait = lab.json(&["wait", "test/work", "--timeout", "3"]);
-    let send = lab.out(&["send", "test/work", "must-not-reach-cat", "--timeout", "1"]);
-    let read = lab.out(&["read", "test/work"]);
-    assert!(read.status.success());
-    assert!(!String::from_utf8_lossy(&read.stdout).contains("must-not-reach-cat"));
-    assert_eq!(send.status.code(), Some(7));
-    assert_eq!(
-        serde_json::from_slice::<Value>(&send.stdout).unwrap()["error"],
-        "not_idle"
-    );
-    assert_eq!(wait["result"], "blocked");
-    for st in [status, wait] {
-        assert_eq!(st["state"], "blocked");
-        assert_eq!(st["last_event"], "PermissionRequest");
-        assert_eq!(st.get("failure"), Some(&Value::Null));
-    }
-    for ev in ["PostToolUse", "PreToolUse"] {
+    for ev in ["PreToolUse", "PostToolUse"] {
         lab.event(ev, json!({"tool_name":"Bash"}));
         let st = lab.json(&["status", "test/work"]);
         assert_eq!(st["state"], "idle", "{ev}");
@@ -514,25 +500,109 @@ fn codex_failure_is_rechecked_after_late_tool_and_permission_hooks() {
     }
 }
 
+fn assert_codex_send_refused(lab: &Lab, state: &str, event: &str) {
+    let st = lab.json(&["status", "test/work"]);
+    let send = lab.out(&["send", "test/work", "must-not-reach-cat", "--timeout", "1"]);
+    let read = lab.out(&["read", "test/work"]);
+    assert!(read.status.success());
+    assert!(!String::from_utf8_lossy(&read.stdout).contains("must-not-reach-cat"));
+    assert_eq!(st["state"], state);
+    assert_eq!(st["last_event"], event);
+    assert_eq!(st.get("failure"), Some(&Value::Null));
+    assert_eq!(send.status.code(), Some(7));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&send.stdout).unwrap()["error"],
+        "not_idle"
+    );
+}
+
+fn codex_permission_after_failure(tool_event: &str) {
+    let lab = Lab::with_kind("codex");
+    lab.transcript_turn();
+    codex_failed_turn(
+        &lab.0.path().join("transcript.jsonl"),
+        "main",
+        "2024-01-01T00:00:01.123Z",
+    );
+    assert_eq!(
+        lab.json(&["status", "test/work"])["last_event"],
+        "StopFailure"
+    );
+    lab.event("PermissionRequest", json!({"tool_name":"Bash"}));
+    assert_codex_send_refused(&lab, "blocked", "PermissionRequest");
+    let wait = lab.json(&["wait", "test/work", "--timeout", "3"]);
+    assert_eq!(wait["result"], "blocked");
+    assert_eq!(wait["state"], "blocked");
+    assert_eq!(wait["last_event"], "PermissionRequest");
+    assert_eq!(wait.get("failure"), Some(&Value::Null));
+    // Another child can use a tool while the approval is still pending.
+    lab.event(tool_event, json!({"tool_name":"Bash"}));
+    assert_codex_send_refused(&lab, "working", tool_event);
+}
+
 #[test]
-fn codex_failure_must_be_strictly_later_than_the_permission_request() {
-    for (request_t, expected) in [(1704067201.123, "blocked"), (1704067201.0, "idle")] {
-        let lab = Lab::with_kind("codex");
-        lab.transcript_turn();
-        lab.event(
-            "PermissionRequest",
-            json!({"tool_name":"Bash","t":request_t}),
-        );
-        codex_failed_turn(&lab.0.path().join("transcript.jsonl"), "main");
-        let st = lab.json(&["status", "test/work"]);
-        assert_eq!(st["state"], expected, "{request_t}");
-        if expected == "idle" {
-            assert_eq!(st["last_event"], "StopFailure");
-            assert_eq!(st["failure"]["category"], "server");
-        } else {
-            assert!(st["failure"].is_null());
-        }
-    }
+fn codex_pre_tool_after_permission_cannot_restore_an_earlier_failure() {
+    codex_permission_after_failure("PreToolUse");
+}
+
+#[test]
+fn codex_post_tool_after_permission_cannot_restore_an_earlier_failure() {
+    codex_permission_after_failure("PostToolUse");
+}
+
+#[test]
+fn codex_ignores_failure_after_permission_until_new_input() {
+    let lab = Lab::with_kind("codex");
+    lab.transcript_turn();
+    let path = lab.0.path().join("transcript.jsonl");
+    lab.event(
+        "PermissionRequest",
+        json!({"tool_name":"Bash","t":1704067201.0}),
+    );
+    codex_failed_turn(&path, "main", "2024-01-01T00:00:01.123Z");
+    assert_codex_send_refused(&lab, "blocked", "PermissionRequest");
+
+    lab.event(
+        "UserPromptSubmit",
+        json!({"prompt":"again","t":1704067202.0}),
+    );
+    assert_eq!(lab.json(&["status", "test/work"])["state"], "working");
+    codex_failed_turn(&path, "main", "2024-01-01T00:00:03.123Z");
+    let st = lab.json(&["status", "test/work"]);
+    assert_eq!(st["state"], "idle");
+    assert_eq!(st["last_event"], "StopFailure");
+    assert_eq!(st["failure"]["at"], 1704067203.123);
+}
+
+#[test]
+fn codex_permission_does_not_follow_a_main_session_switch() {
+    let lab = Lab::with_kind("codex");
+    lab.transcript_turn();
+    lab.event(
+        "PermissionRequest",
+        json!({"tool_name":"Bash","t":1704067201.123}),
+    );
+    codex_failed_turn(
+        &lab.0.path().join("transcript.jsonl"),
+        "main",
+        "2024-01-01T00:00:01.123Z",
+    );
+    assert_codex_send_refused(&lab, "blocked", "PermissionRequest");
+
+    let path = lab.0.path().join("next.jsonl");
+    lab.hook(
+        "SessionStart",
+        json!({"session_id":"next","cwd":"/tmp","transcript_path":path}),
+    );
+    lab.event(
+        "PreToolUse",
+        json!({"session_id":"next","tool_name":"Bash"}),
+    );
+    codex_failed_turn(&path, "next", "2024-01-01T00:00:03.123Z");
+    assert_eq!(
+        lab.json(&["status", "test/work"])["last_event"],
+        "StopFailure"
+    );
 }
 
 #[test]

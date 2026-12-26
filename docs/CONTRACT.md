@@ -37,7 +37,7 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 | 程序 | 什么时候算出错停下 | 原因从哪里来 |
 | --- | --- | --- |
 | Claude Code | 主会话的 `StopFailure` 钩子 | `error` 中的 `rate_limit`、`billing_error` 归 limit，`authentication_failed`、`permission_denied`、`cloud_credential_error`、`account_on_hold`、`oauth_org_not_allowed` 归 auth，`server_error`、`overloaded` 归 server，`invalid_request`、`model_not_found`、`max_output_tokens` 归 request。说明取 `last_assistant_message`，旧钩子只有文字。 |
-| Codex | 0.180.0 出错时不跑 `Stop` 钩子。从本次输入后的 `event_msg / task_complete` 认出 `error` 对象，用记录时间 | `error.codex_error_info` 的 `usage_limit_exceeded`、`rate_limit_exceeded`、预算或消费限额归 limit，`unauthorized` 归 auth，`internal_server_error`、`server_overloaded`、`flex_unavailable`、`policy_capacity_unavailable` 归 server，`bad_request`、`context_window_exceeded`、`model_not_found`、明确的策略拒绝归 request。连接或流错误优先按 `http_status_code` 分，无状态码归 network。`other` 按 `error.message` 分。 |
+| Codex | 0.180.0 出错时不跑 `Stop` 钩子。本轮没收到 `PermissionRequest` 时，从本次输入后的 `event_msg / task_complete` 认出 `error` 对象，用记录时间 | `error.codex_error_info` 的 `usage_limit_exceeded`、`rate_limit_exceeded`、预算或消费限额归 limit，`unauthorized` 归 auth，`internal_server_error`、`server_overloaded`、`flex_unavailable`、`policy_capacity_unavailable` 归 server，`bad_request`、`context_window_exceeded`、`model_not_found`、明确的策略拒绝归 request。连接或流错误优先按 `http_status_code` 分，无状态码归 network。`other` 按 `error.message` 分。 |
 | pi | 等 `agent_settled`，最后一条 assistant 的 `message_end` 带 `stopReason:"error"`。`aborted:true` 优先算打断 | 取 `errorMessage`。重试过程中的错误消息不结束这一轮，后续 assistant 会替换判断。 |
 | omp | `agent_end` 没有 `willContinue:true`，最后一条 assistant 的 `stopReason:"error"`。打断仍按 R25 | 先看 `errorStatus`、`errorId` 中的 HTTP 状态码或明确标志。UsageLimit 归 limit，AuthFailed、OAuthExpiry 归 auth，Timeout 归 network，ContentBlocked、ContextOverflow、PayloadRejected 归 request。其余按 `errorMessage` 分。 |
 | amp | 插件收到 `agent.end` 的 `status:"error"`，照旧写 `StopFailure` | 接口没有原因，给 unknown 和 `message:null`。 |
@@ -47,7 +47,9 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 Claude Code 的子代理会沿用主会话号。新版 helper 忽略输入带 `agent_id` 的 `StopFailure`，其余写入的 `StopFailure` 带有 `failure` 字段。即使先前已收到 `Stop`，也能认出钩子要求继续后发生的失败。旧 helper 写出的事件没有 `agent_id`，主轮还在进行时无法区分子代理和主会话的失败。主会话已经 `idle` 且本轮已结束时，只忽略旧 helper 写出的、不含 `failure` 字段的 `StopFailure`。
 
-Codex 以主会话最近一次 `SessionStart` 给出的非空路径为准。退回旧提问重新编辑后，即使会话号不变，也会换用新文件。其他钩子只在路径缺失时补上，以免子代理覆盖它。本轮尚未结束或状态为 `working`、`blocked` 时都查记录。非阻塞打开普通文件，检查末尾最多 64 KiB，遇到后续新轮次、正常结束、打断或不完整的尾行就不沿用旧错误。候选记录的 UTC 毫秒时间必须严格晚于最近输入，`blocked` 时还必须严格晚于最近事件，以免旧错误盖住批准框、让 `send` 误送回车。再从同一文件开头最多 1 MiB 读首行 `session_meta` 核对主会话。路径缺失、读不到、格式或时间不符合时保留原状态，下次查询再看。无人查询就开始下一轮，或旧版重建了缓存，历史可能缺少前一轮从会话记录推断的空闲段。若出错后执行 `/compact` 等操作又写入了不带错误的 `task_complete`，旧版重建缓存后，状态也可能从 `idle` 变回 `working`。
+Codex 以主会话最近一次 `SessionStart` 给出的非空路径为准。退回旧提问重新编辑后，即使会话号不变，也会换用新文件。其他钩子只在路径缺失时补上，以免子代理覆盖它。本轮没弹过批准框时，若本轮尚未结束或状态为 `working`、`blocked`，就查询记录。非阻塞打开普通文件，检查末尾最多 64 KiB，遇到后续新轮次、正常结束、打断或不完整的尾行就不沿用旧错误。候选记录的 UTC 毫秒时间必须严格晚于最近输入，再从同一文件开头最多 1 MiB 读首行 `session_meta` 核对主会话。路径缺失、读不到、格式或时间不符合时保留原状态，下次查询再看。无人查询就开始下一轮，或旧版重建了缓存，历史可能缺少前一轮从会话记录推断的空闲段。若出错后执行 `/compact` 等操作又写入了不带错误的 `task_complete`，旧版重建缓存后，状态也可能从 `idle` 变回 `working`。
+
+Codex 自最近一次输入（`UserPromptSubmit`）起只要弹过批准框（`PermissionRequest`），这一轮就不再从会话记录认出错停下。子代理的批准框可能还开着，误报空闲会让 `send` 把回车送进框里。即使先认出了错误，之后弹框也会报 `blocked`，再来工具钩子会报 `working`，两种状态的 `failure` 都是 `null`。和 R63 之前一样，出错后可能一直停在这两种状态之一。新输入或切换主会话后重新判断。`--yolo` 不受影响。
 
 omp 19.8.14 决定自动重试时会给扩展发 `willContinue:true`，这种事件不结算。仍保留原来的 0.25 秒延迟，对符合原有可重试文字的错误等 2.5 秒，期间新的 `agent_start` 取消待定结束。若其他版本未给续跑标记且延迟过后才重新开始，现有采集器无法区分，可能提前报结束。
 

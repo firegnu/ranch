@@ -107,3 +107,10 @@
 - 前台跑完库内 events、interrupted、adapters、protocol 的 history 及 canter、kimi 的出错测试，共 72 通过、0 失败、原有 3 忽略。`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`git diff --check` 均通过。
 - 复核第 5 条的子代理输入和第 6 条的普通文字误遮按主控决定保留原状。没有需要主控再决定的事。未跑全量或真实 agent，未部署、合并或推送。
 - 这次返工没有遇到额外的坑。
+
+### 交叉审查后第三次返工（2026-12-26）
+
+- 按主控判断三缩小 Codex 出错识别范围，取代第二次返工的弹框时间比较。自最近一次输入起收到过 `PermissionRequest`，本轮就不再从会话记录推断失败。新输入或换主会话时重新算。弹过框的轮次出错后可能一直是 `working` 或 `blocked`，没弹过框的轮次和 `--yolo` 不受影响。已更新 CONTRACT，paddock 不用改。
+- 用隔离环境、合成钩子和 `/bin/cat` 复现了三种误送。先出错再弹框，之后分别来 `PreToolUse` 或 `PostToolUse`，以及先弹框再出错，改前终端都收到了文字。改后弹框报 `blocked`，后续工具钩子报 `working`，`failure` 都为 `null`，`send` 返回 `not_idle`，终端没收到文字。也验证了新输入、换主会话和未弹框时仍能认出失败。
+- 前台跑完库内 events、interrupted、adapters 和 protocol 的 history，73 通过、0 失败、原有 3 忽略。`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`git diff --check` 均通过。
+- 未加标题判断，主会话正常结束时子代理批准框仍开着的老问题留给 R66，普通词误遮未改。未跑全量或真实 agent，未部署、合并或推送。没有额外踩坑，也没有需要主控再决定的事。
