@@ -55,7 +55,11 @@ impl Adapter for Codex {
     fn transcript_failure(&self, snapshot: &Value) -> Option<Value> {
         use std::io::{BufRead, BufReader, Read, Seek};
 
-        let started = snapshot["turn_started"].as_f64()?;
+        let mut after = snapshot["turn_started"].as_f64()?;
+        // A newer approval dialog must keep blocking send, even after the main turn failed.
+        if snapshot["state"] == "blocked" {
+            after = after.max(snapshot["last_event_t"].as_f64()?);
+        }
         let (mut file, tail) = super::transcript::tail(snapshot)?;
         for line in tail.rsplit(|b| *b == b'\n') {
             let record: Value = serde_json::from_slice(line).ok()?;
@@ -72,7 +76,7 @@ impl Adapter for Codex {
             }
             let error = &payload["error"];
             let t = super::transcript::timestamp(record["timestamp"].as_str()?)?;
-            if !error.is_object() || t <= started {
+            if !error.is_object() || t <= after {
                 return None;
             }
             // task_complete carries a turn id, not the session id. Verify session_meta

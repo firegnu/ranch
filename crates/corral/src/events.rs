@@ -32,11 +32,16 @@ fn string(v: &Value) -> String {
     }
 }
 fn update(s: &mut Value, e: &Value, adapter: Option<&dyn Adapter>) {
-    if e["ev"] == "StopFailure" && adapter.is_some_and(|a| a.ignore_stop_failure(s)) {
+    if e["ev"] == "StopFailure"
+        && e.get("failure").is_none()
+        && adapter.is_some_and(|a| a.ignore_stop_failure(s))
+    {
         return;
     }
     if let Some(path) = e["transcript_path"].as_str().filter(|p| !p.is_empty())
-        && (s["transcript_path"].is_null() || !adapter.is_some_and(Adapter::keep_first_transcript))
+        && (e["ev"] == "SessionStart"
+            || s["transcript_path"].is_null()
+            || !adapter.is_some_and(Adapter::keep_first_transcript))
     {
         s["transcript_path"] = json!(path);
     }
@@ -116,7 +121,7 @@ fn update(s: &mut Value, e: &Value, adapter: Option<&dyn Adapter>) {
                 s["turn_open"] = json!(false);
                 s["interrupted"] = json!(ev == "Interrupt");
                 if ev == "StopFailure" {
-                    let mut failure = e["failure"].clone();
+                    let mut failure = e.get("failure").unwrap_or(&e["legacy_failure"]).clone();
                     if !failure.is_object() {
                         failure = crate::failure::summary("unknown", &Value::Null);
                     }
@@ -344,10 +349,11 @@ pub(crate) fn snapshot(
                 // or copy it unredacted into the pending queue of a different session.
                 if e["ev"] == "StopFailure" {
                     let message = e.as_object_mut().unwrap().remove("last_assistant_message");
-                    if e["failure"].is_null()
+                    // Keep failure absent until update can check the main turn, even on replay.
+                    if e.get("failure").is_none()
                         && let Some(text) = message
                     {
-                        e["failure"] = crate::failure::detail(&Value::Null, &text);
+                        e["legacy_failure"] = crate::failure::detail(&Value::Null, &text);
                     }
                 }
                 apply(&mut s, &e, cwd, adapter);

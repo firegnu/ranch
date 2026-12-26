@@ -9,7 +9,7 @@ static URL: LazyLock<Regex> = LazyLock::new(|| {
 static SECRET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?ix)
-        (?P<label>(?-u:\b)(?:[a-z0-9]+[_-])*(?:key|token|secret|password)["']?\s*[:=]\s*)
+        (?P<label>(?-u:\b)[a-z0-9_-]*(?:key|token|secret|password)["']?\s*[:=]\s*)
             (?:(?:bearer|basic)\s+)?(?:"[^"]*"?|'[^']*'?|[^\s",;']+)
         | (?:bearer|basic)\s+"?[^\s",;]+
         | (?-u:\b)(?:sk-[a-z0-9._~+/=-]+|akia[a-z0-9]{16}\b|glpat-[a-z0-9_-]+)

@@ -30,7 +30,7 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 | `request` | 请求被拒、上下文过长、找不到模型、违反规定 | 其余 4xx | bad request、prompt is too long、model not found |
 | `unknown` | 确认已失败，原因不明 | — | 没有说明或无法归类 |
 
-`message` 只取报错第一行，没有文字给 `null`。对任意 `协议://` 形式的网址，去掉账号密码和从 `?` 或 `#` 开始的内容。`key`、`api_key`、`x-api-key`、`token`、`secret`、`password` 等名称后用 `=` 或 `:` 给出的值换成 `[已隐去]`。`sk-…`、`Bearer …`、`Basic …`、`AKIA…`、`glpat-…` 和连续至少 32 个字母、数字或常见令牌字符的串也这样处理。处理后保留前 200 个 Unicode 字符，首行超过这个长度才标 `truncated:true`，其余为 `false`。这些规则无法识别所有敏感内容，显示和转发时仍要当作可能含私人信息的文字。
+`message` 只取报错第一行，没有文字给 `null`。对任意 `协议://` 形式的网址，去掉账号密码和从 `?` 或 `#` 开始的内容。名称以 `key`、`token`、`secret`、`password` 结尾时（不分大小写），用 `=` 或 `:` 给出的值换成 `[已隐去]`。这包括 `api_key`、`x-api-key` 和连写的 `apiKey`、`accessToken`、`clientSecret`，保留 `max_tokens: 5000`。`sk-…`、`Bearer …`、`Basic …`、`AKIA…`、`glpat-…` 和连续至少 32 个字母、数字或常见令牌字符的串也这样处理。处理后保留前 200 个 Unicode 字符，首行超过这个长度才标 `truncated:true`，其余为 `false`。这些规则无法识别所有敏感内容，显示和转发时仍要当作可能含私人信息的文字。
 
 **各家的依据和限制**
 
@@ -45,9 +45,9 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 | Kimi | 主会话 wire 的 `turn.ended` 为 `failed` 或 `blocked`。仅收到 `StopFailure` 钩子不结束主轮 | 钩子的 `error_type` 和 `error_message`。按错误名（如 RateLimitError、AuthenticationError、APIConnectionError）或文字分。轮号明确且不符时不用，缺少轮号时不能完全区分同会话的子任务。钩子未到时先给 unknown。 |
 | canter | `turn.completed` 为 `failed` 后等 `session.status idle`，续跑只看最后一轮。`session.status error` 也沿用 `StopFailure` | 按 `turn.error.message` 分。只有笼统说明或没有本轮错误详情时归 unknown。 |
 
-Claude Code 的子代理会沿用主会话号。新版 helper 忽略输入带 `agent_id` 的 `StopFailure`。旧 helper 写出的事件没有 `agent_id`，主轮还在进行时无法区分子代理和主会话的失败。主会话已经 `idle` 且本轮已结束时，迟到的 `StopFailure` 不改 `failure` 和 `last_event`。
+Claude Code 的子代理会沿用主会话号。新版 helper 忽略输入带 `agent_id` 的 `StopFailure`，其余写入的 `StopFailure` 带有 `failure` 字段。即使先前已收到 `Stop`，也能认出钩子要求继续后发生的失败。旧 helper 写出的事件没有 `agent_id`，主轮还在进行时无法区分子代理和主会话的失败。主会话已经 `idle` 且本轮已结束时，只忽略旧 helper 写出的、不含 `failure` 字段的 `StopFailure`。
 
-Codex 每个主会话只用钩子最早提供的会话记录路径，以免子代理覆盖它。本轮尚未结束或状态为 `working`、`blocked` 时都查记录。非阻塞打开普通文件，检查末尾最多 64 KiB，遇到后续新轮次、正常结束、打断或不完整的尾行就不沿用旧错误。候选记录的 UTC 毫秒时间必须严格晚于最近输入，再从同一文件开头最多 1 MiB 读首行 `session_meta` 核对主会话。路径缺失、读不到、格式或时间不符合时保留原状态，下次查询再看。无人查询就开始下一轮，或旧版重建了缓存，历史可能缺少前一轮从会话记录推断的空闲段。若出错后执行 `/compact` 等操作又写入了不带错误的 `task_complete`，旧版重建缓存后，状态也可能从 `idle` 变回 `working`。
+Codex 以主会话最近一次 `SessionStart` 给出的非空路径为准。退回旧提问重新编辑后，即使会话号不变，也会换用新文件。其他钩子只在路径缺失时补上，以免子代理覆盖它。本轮尚未结束或状态为 `working`、`blocked` 时都查记录。非阻塞打开普通文件，检查末尾最多 64 KiB，遇到后续新轮次、正常结束、打断或不完整的尾行就不沿用旧错误。候选记录的 UTC 毫秒时间必须严格晚于最近输入，`blocked` 时还必须严格晚于最近事件，以免旧错误盖住批准框、让 `send` 误送回车。再从同一文件开头最多 1 MiB 读首行 `session_meta` 核对主会话。路径缺失、读不到、格式或时间不符合时保留原状态，下次查询再看。无人查询就开始下一轮，或旧版重建了缓存，历史可能缺少前一轮从会话记录推断的空闲段。若出错后执行 `/compact` 等操作又写入了不带错误的 `task_complete`，旧版重建缓存后，状态也可能从 `idle` 变回 `working`。
 
 omp 19.8.14 决定自动重试时会给扩展发 `willContinue:true`，这种事件不结算。仍保留原来的 0.25 秒延迟，对符合原有可重试文字的错误等 2.5 秒，期间新的 `agent_start` 取消待定结束。若其他版本未给续跑标记且延迟过后才重新开始，现有采集器无法区分，可能提前报结束。
 

@@ -244,11 +244,24 @@ fn claude_ignores_child_failure_after_normal_stop() {
 }
 
 #[test]
-fn claude_ignores_late_failure_only_when_idle_and_closed() {
+fn claude_accepts_new_helper_failure_after_a_stop_hook_continues_without_tools() {
     let lab = Lab::new();
     lab.hook(
         "StopFailure",
         json!({"session_id":"main","error":"rate_limit"}),
+    );
+    let st = lab.json(&["status", "test/work"]);
+    assert_eq!(st["state"], "idle");
+    assert_eq!(st["last_event"], "StopFailure");
+    assert_eq!(st["failure"]["category"], "limit");
+}
+
+#[test]
+fn claude_ignores_old_helper_failure_only_when_idle_and_closed() {
+    let lab = Lab::new();
+    lab.event(
+        "StopFailure",
+        json!({"last_assistant_message":"rate limit"}),
     );
     let st = lab.json(&["status", "test/work"]);
     assert_eq!(st["last_event"], "Stop");
@@ -258,15 +271,16 @@ fn claude_ignores_late_failure_only_when_idle_and_closed() {
     lab.event("UserPromptSubmit", json!({}));
     lab.event("Notification", json!({"notification_type":"idle_prompt"}));
     assert_eq!(lab.json(&["status", "test/work"])["state"], "idle");
-    lab.hook(
+    lab.event(
         "StopFailure",
-        json!({"session_id":"main","error":"billing_error"}),
+        json!({"last_assistant_message":"billing error sk-demo"}),
     );
     let failed = lab.json(&["status", "test/work"]);
     assert_eq!(failed["failure"]["category"], "limit");
-    lab.hook(
+    assert_eq!(failed["failure"]["message"], "billing error [已隐去]");
+    lab.event(
         "StopFailure",
-        json!({"session_id":"main","error":"server_error"}),
+        json!({"last_assistant_message":"server error"}),
     );
     let late = lab.json(&["status", "test/work"]);
     assert_eq!(late["last_event_at"], failed["last_event_at"]);
@@ -318,6 +332,15 @@ fn claude_failure_strips_url_credentials_queries_and_fragments() {
             "shortkey123",
             "short-frag-123",
         ],
+    );
+}
+
+#[test]
+fn claude_failure_redacts_joined_credential_names_but_keeps_max_tokens() {
+    check_redaction(
+        r#"apiKey=shortKey "accessToken":"shortToken" clientSecret: shortSecret max_tokens: 5000"#,
+        r#"apiKey=[已隐去] "accessToken":[已隐去] clientSecret: [已隐去] max_tokens: 5000"#,
+        &["shortKey", "shortToken", "shortSecret"],
     );
 }
 
@@ -415,8 +438,13 @@ fn codex_failure_ends_wait_and_delivers_the_reminder_only_for_this_turn() {
 }
 
 #[test]
-fn codex_failure_uses_the_first_transcript_of_each_main_session() {
+fn codex_failure_follows_session_start_but_not_child_tool_paths() {
     let lab = Lab::with_kind("codex");
+    // Reverting a prompt reloads the same session with a new rollout file.
+    lab.hook(
+        "SessionStart",
+        json!({"session_id":"main","cwd":"/tmp","transcript_path":lab.0.path().join("before-revert.jsonl")}),
+    );
     for session in ["main", "next"] {
         let path = lab.0.path().join(format!("{session}.jsonl"));
         lab.hook(
@@ -459,12 +487,51 @@ fn codex_failure_is_rechecked_after_late_tool_and_permission_hooks() {
     codex_failed_turn(&lab.0.path().join("transcript.jsonl"), "main");
     let first = lab.json(&["status", "test/work"]);
     assert_eq!(first["last_event"], "StopFailure");
-    for ev in ["PreToolUse", "PermissionRequest"] {
+    lab.event("PermissionRequest", json!({"tool_name":"Bash"}));
+    let status = lab.json(&["status", "test/work"]);
+    let wait = lab.json(&["wait", "test/work", "--timeout", "3"]);
+    let send = lab.out(&["send", "test/work", "must-not-reach-cat", "--timeout", "1"]);
+    let read = lab.out(&["read", "test/work"]);
+    assert!(read.status.success());
+    assert!(!String::from_utf8_lossy(&read.stdout).contains("must-not-reach-cat"));
+    assert_eq!(send.status.code(), Some(7));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&send.stdout).unwrap()["error"],
+        "not_idle"
+    );
+    assert_eq!(wait["result"], "blocked");
+    for st in [status, wait] {
+        assert_eq!(st["state"], "blocked");
+        assert_eq!(st["last_event"], "PermissionRequest");
+        assert_eq!(st.get("failure"), Some(&Value::Null));
+    }
+    for ev in ["PostToolUse", "PreToolUse"] {
         lab.event(ev, json!({"tool_name":"Bash"}));
         let st = lab.json(&["status", "test/work"]);
         assert_eq!(st["state"], "idle", "{ev}");
         assert_eq!(st["last_event"], "StopFailure");
         assert_eq!(st["failure"], first["failure"]);
+    }
+}
+
+#[test]
+fn codex_failure_must_be_strictly_later_than_the_permission_request() {
+    for (request_t, expected) in [(1704067201.123, "blocked"), (1704067201.0, "idle")] {
+        let lab = Lab::with_kind("codex");
+        lab.transcript_turn();
+        lab.event(
+            "PermissionRequest",
+            json!({"tool_name":"Bash","t":request_t}),
+        );
+        codex_failed_turn(&lab.0.path().join("transcript.jsonl"), "main");
+        let st = lab.json(&["status", "test/work"]);
+        assert_eq!(st["state"], expected, "{request_t}");
+        if expected == "idle" {
+            assert_eq!(st["last_event"], "StopFailure");
+            assert_eq!(st["failure"]["category"], "server");
+        } else {
+            assert!(st["failure"].is_null());
+        }
     }
 }
 
@@ -1017,10 +1084,7 @@ fn claude_late_tool_hook(event: &str) {
     lab.transcript_turn();
     lab.transcript("[Request interrupted by user]", "2024-01-01T00:00:01.000Z");
     assert_eq!(lab.json(&["status", "test/work"])["state"], "idle");
-    lab.hook(
-        "StopFailure",
-        json!({"session_id":"main","error":"rate_limit"}),
-    );
+    lab.event("StopFailure", json!({}));
     let interrupted = lab.json(&["status", "test/work"]);
     assert_eq!(interrupted["last_event"], "Interrupt");
     assert!(interrupted["failure"].is_null());

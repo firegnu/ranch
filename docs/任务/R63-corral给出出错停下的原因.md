@@ -99,3 +99,11 @@
 - 六项行为改动都先用隔离环境中的合成事件复现再修正。覆盖 Codex 换会话、wait 和提醒送达，Claude 子代理、迟到事件和 R24 打断，非空闲时输出与缓存的区别，以及错误分类和脱敏后的命令输出、events、cursor。前台跑完 interrupted、adapters、protocol 的 history、canter 和 kimi 的出错测试，合计 61 通过、0 失败、原有 3 忽略。cargo fmt --check、cargo clippy --all-targets -- -D warnings 和 git diff --check 均通过。
 - 按主控判断，审查第 7 条的 64 KiB 上限不改，第 8 条只在 CONTRACT 补一句旧版重建缓存后状态可能回退。未重跑全量或真实 agent，未部署、合并或推送。
 - 踩过的坑是 R24 合成钩子发送前会先查状态，复用的打断标记让下一轮在结束钩子到达前就被判为打断。调整测试里标记出现的顺序，保留原断言并核对结束事件。初版短密钥规则还漏掉了引号中的 Bearer 值和带空格的密码，补测试后已修正。
+
+### 交叉审查后第二次返工（2026-12-26）
+
+- 按主控判断二修正四项。Codex 的 `SessionStart` 可在会话号不变时更新路径，其他钩子只补缺失路径。`blocked` 时只认严格晚于最近输入和最近事件的失败，避免旧错误盖住批准框。Claude Code 在空闲且本轮已结束时只忽略旧 helper 写出的、没有 `failure` 字段的失败事件。脱敏覆盖 `apiKey`、`accessToken`、`clientSecret` 等连写名称，保留 `max_tokens: 5000`。已同步 CONTRACT，paddock 不用改。
+- 四项均先用隔离环境和合成事件复现。改前批准框出现后，`/bin/cat` 确实收到了发送的文字。改后 `status`、`wait` 都报 `blocked`，原因是 `null`，`send` 返回 `not_idle`，终端未收到文字。工具钩子到来后恢复原来的失败原因。另验证了错误与弹框同一时刻及更晚两种情况、退回旧提问后换路径、子代理工具钩子、新旧 helper 和脱敏后的命令输出、events 和 cursor。
+- 前台跑完库内 events、interrupted、adapters、protocol 的 history 及 canter、kimi 的出错测试，共 72 通过、0 失败、原有 3 忽略。`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`git diff --check` 均通过。
+- 复核第 5 条的子代理输入和第 6 条的普通文字误遮按主控决定保留原状。没有需要主控再决定的事。未跑全量或真实 agent，未部署、合并或推送。
+- 这次返工没有遇到额外的坑。

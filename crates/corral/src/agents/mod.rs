@@ -131,11 +131,11 @@ pub(crate) trait Adapter: Sync {
     fn adopts_session(&self) -> bool {
         false
     }
-    /// Later hooks may use a child transcript with the main session id.
+    /// Keep the path until the next SessionStart. Child hooks may share the main session id.
     fn keep_first_transcript(&self) -> bool {
         false
     }
-    /// Some hooks can report a failure after the main turn has already ended.
+    /// Older helpers could report a child failure after the main turn had already ended.
     fn ignore_stop_failure(&self, _snapshot: &Value) -> bool {
         false
     }
