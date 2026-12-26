@@ -25,6 +25,10 @@ pub fn run(event: &str) {
         let mut bytes = Vec::new();
         std::io::stdin().read_to_end(&mut bytes)?;
         let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        // A failed subagent shares the main session id.
+        if event == "StopFailure" && !body["agent_id"].is_null() {
+            return Ok(());
+        }
         let mut record = json!({"v":1,"t":crate::now(),"ev":event,"inst":std::env::var("CORRAL_INSTANCE").unwrap_or_default(),"has_transcript":body["transcript_path"].as_str().is_some_and(|s|!s.is_empty())});
         for key in [
             "session_id",
@@ -46,6 +50,13 @@ pub fn run(event: &str) {
         if let Some(tasks) = body["background_tasks"].as_array() {
             record["background_running"] =
                 json!(tasks.iter().filter(|t| t["status"] == "running").count());
+        }
+        if event == "StopFailure" {
+            let failure = crate::failure::detail(&body["error"], &body["last_assistant_message"]);
+            if record.get("last_assistant_message").is_some() {
+                record["last_assistant_message"] = failure["message"].clone();
+            }
+            record["failure"] = failure;
         }
         if event == "PermissionRequest"
             && body["tool_name"] == "AskUserQuestion"

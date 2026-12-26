@@ -8,6 +8,7 @@ mod child_sandbox;
 mod cli;
 mod environment;
 mod events;
+mod failure;
 mod freeze;
 mod history;
 mod hooks;

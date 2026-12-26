@@ -64,6 +64,9 @@ impl Adapter for Kimi {
                 json!({"ev":"UserPromptSubmit","prompt":input["prompt"].as_array()
                 .into_iter().flatten().filter(|p| p["type"] == "text").filter_map(|p| p["text"].as_str()).collect::<String>()})
             }
+            "StopFailure" => json!({"ev":"Kimi:StopFailure","failure_hint":{
+                "turn":input["turn_id"].as_u64(),"detail":crate::failure::detail(&input["error_type"],&input["error_message"])
+            }}),
             // Tools, permissions and Stop lack main/child identity. Keep the observation, but
             // let the main wire decide all state transitions (also after a Stop hook returns).
             _ => json!({"ev":format!("Kimi:{event}")}),
@@ -591,6 +594,14 @@ fn wire_events(s: &mut Value) -> Vec<Value> {
         None => status["interaction"] = Value::Null,
     }
     s["kimi_status"] = status;
+    // StopFailure can arrive before or after turn.ended. Only the main wire ends the turn.
+    let hook = &s["failure_hint"];
+    if let Some(state) = &mut wire.state
+        && state["ev"] == "StopFailure"
+        && (hook["turn"].is_null() || hook["turn"] == wire.turn)
+    {
+        state["failure"] = hook["detail"].clone();
+    }
     s["kimi_wire"] = serde_json::to_value(&wire).unwrap();
     wire.state.into_iter().collect()
 }

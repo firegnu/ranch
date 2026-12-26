@@ -122,6 +122,7 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
         public["unsupported"] = json!(adapter.unsupported());
     }
     public["interrupted"] = json!(false);
+    public["failure"] = Value::Null;
     public["child_sandbox"] = crate::child_sandbox::public(&d, &st["instance"]);
     for key in [
         "exe",
@@ -141,7 +142,7 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
             &d,
             st["instance"].as_str().unwrap_or(""),
             Path::new(m["cwd"].as_str().unwrap_or("")),
-            agents::adopts_session(m["kind"].as_str().unwrap_or("")),
+            m["kind"].as_str().unwrap_or(""),
         )?;
         if m["kind"] == "kimi" {
             snap["kimi_started"] = st["started"].clone();
@@ -248,6 +249,11 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
             public.as_object_mut().unwrap().remove("questions");
             public.as_object_mut().unwrap().remove("command");
         }
+    }
+    if public["state"] == "idle"
+        && let Some(snap) = &snapshot
+    {
+        public["failure"] = snap["failure"].clone();
     }
     Ok(Status {
         public,
@@ -400,7 +406,7 @@ pub(crate) fn confirmation(
         &d,
         instance,
         Path::new(m["cwd"].as_str().unwrap_or("")),
-        agents::adopts_session(m["kind"].as_str().unwrap_or("")),
+        m["kind"].as_str().unwrap_or(""),
     )?;
     let inputs = snap["inputs"].as_array().unwrap();
     let want = events::digest(text);
@@ -925,14 +931,20 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
                         .with("interrupted", true),
                 );
             }
-            let snap = s
-                .snapshot
-                .filter(|s| !s["reply"].is_null())
-                .ok_or_else(|| {
-                    Error::new(1, "no_reply", "no finished turn with a reply yet")
-                        .with("name", name.as_str())
-                })?;
-            json!({"ok":true,"name":name,"instance":s.public["instance"],"text":snap["reply"],"at":snap["reply_t"]})
+            let failure = &s.public["failure"];
+            let Some(snap) = s.snapshot.filter(|s| !s["reply"].is_null()) else {
+                let mut error = Error::new(1, "no_reply", "no finished turn with a reply yet")
+                    .with("name", name.as_str());
+                if !failure.is_null() {
+                    error = error.with("failure", failure.clone());
+                }
+                return Err(error);
+            };
+            let mut reply = json!({"ok":true,"name":name,"instance":s.public["instance"],"text":snap["reply"],"at":snap["reply_t"]});
+            if !failure.is_null() {
+                reply["failure"] = failure.clone();
+            }
+            reply
         }
         "where" => {
             let s = state::require(name, json!({"op":"status"}))?;

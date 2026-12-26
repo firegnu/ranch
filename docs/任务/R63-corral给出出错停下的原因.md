@@ -83,3 +83,34 @@
 ## 做完
 
 在本文件末尾追加「## 完成记录」（在你的分支里提交）：做了什么、验证了什么、拿主意的地方、没做的事、踩过的坑，各几句话。踩过的坑指试了不行、换了办法的，工具或环境的行为和预想不一样的；没有就写「没有」，不要凑。回复里只写这几样，加上有没有要主控决定的事。命令都在前台跑完，全部做完后，回复最后一行写 DONE。
+
+## 完成记录
+
+- 做了什么：八家沿用 `idle` 和 `StopFailure`，`status`、`wait` 给 `failure`，`reply` 仅出错时附上它，保留原回复和退出码。新输入、切换主会话清空原因。Codex 从会话记录补认，pi、omp 等整轮结束再判，历史只记事件名。新增说明落盘前脱敏、只留首行最多 200 字。事件仍为 v1/v2，cursor 11 → 12，更新了对应快照、CONTRACT、DESIGN 和 AGENT_USAGE。对 paddock 是兼容新增，现有调用不用改。
+- 验证：先跑八家的针对测试，旧实现分别缺原因、Codex 仍 working、pi 和 omp 仍报 Stop。修改后全部通过，覆盖正常结束、打断、新输入和换会话、重试、半行、跨会话、脱敏截短、旧缓存重放、历史、Codex 的 wait 和 send --after 实际送达合成接收端。另用隔离 HOME、CORRAL_HOME、假 key、限制外连的沙箱和本机假服务器，真跑 Claude Code 2.1.358、Codex 0.180.0 交互版。401 后均报 idle / StopFailure / auth，wait 返回 idle，首轮 reply 报 no_reply 并附原因，events 和 cursor 无假密钥原文。实测实例都已停掉。前台跑完 `cargo test --all-targets --no-fail-fast`（602 通过、0 失败、原有 20 忽略）、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check` 和 `git diff --check`，均通过。
+- 拿主意的地方：没有需要主控决定的事。Codex 的 task_complete 只有轮号，候选记录在末尾 64 KiB 内找到后，再用同一文件的首行 session_meta 核对主会话。omp 19.8.14 决定重试时会发 willContinue，保留原结算延迟。Kimi 按主 wire 确认失败，钩子只供原因。旧 omp 缺续跑标记且延迟过长、Kimi 钩子缺轮号时的限制写在 CONTRACT。
+- 没做的事：未做 R64、未改前端、pony 或技能，未部署、合并或推送。除 Claude Code 和 Codex 外六家只做合成测试。部署时 Claude Code 要换共用 helper，agy、Kimi 取决于启动时的 helper 路径，canter 要新版 pen。Codex、pi、omp、amp 不用重开。
+- 踩过的坑：最初 Codex 没收到本机 401，给回环地址设 NO_PROXY 且让假服务器读完请求体再回包后，才稳定拿到结构化状态码。Claude Code 遇到 401 也会自动重试，实测限制重试后才收到最终 StopFailure。
+
+### 交叉审查后第一次返工（2026-12-26）
+
+- Codex 每个主会话只认第一条非空会话记录路径，换会话重新取。迟到的工具或权限钩子使状态回到 `working` 或 `blocked` 时会再查记录。Claude Code 忽略带 `agent_id` 的 `StopFailure`，主会话已空闲且本轮已结束时也忽略迟到的失败。三个命令只在 `idle` 时给出原因，缓存照旧保留。paddock 不用改。
+- 按主控指定范围，落盘前去掉各协议网址里的账号密码、查询串和片段，遮盖指定名称后的短密钥以及 `Basic`、`AKIA`、`glpat-` 凭证。`account_on_hold` 归 auth，`flex_unavailable` 和 `policy_capacity_unavailable` 归 server。已更新 CONTRACT 对应表和限制。旧 helper 没留下 `agent_id`，主轮进行中仍分不出子代理失败。无需主控再决定。
+- 六项行为改动都先用隔离环境中的合成事件复现再修正。覆盖 Codex 换会话、wait 和提醒送达，Claude 子代理、迟到事件和 R24 打断，非空闲时输出与缓存的区别，以及错误分类和脱敏后的命令输出、events、cursor。前台跑完 interrupted、adapters、protocol 的 history、canter 和 kimi 的出错测试，合计 61 通过、0 失败、原有 3 忽略。cargo fmt --check、cargo clippy --all-targets -- -D warnings 和 git diff --check 均通过。
+- 按主控判断，审查第 7 条的 64 KiB 上限不改，第 8 条只在 CONTRACT 补一句旧版重建缓存后状态可能回退。未重跑全量或真实 agent，未部署、合并或推送。
+- 踩过的坑是 R24 合成钩子发送前会先查状态，复用的打断标记让下一轮在结束钩子到达前就被判为打断。调整测试里标记出现的顺序，保留原断言并核对结束事件。初版短密钥规则还漏掉了引号中的 Bearer 值和带空格的密码，补测试后已修正。
+
+### 交叉审查后第二次返工（2026-12-26）
+
+- 按主控判断二修正四项。Codex 的 `SessionStart` 可在会话号不变时更新路径，其他钩子只补缺失路径。`blocked` 时只认严格晚于最近输入和最近事件的失败，避免旧错误盖住批准框。Claude Code 在空闲且本轮已结束时只忽略旧 helper 写出的、没有 `failure` 字段的失败事件。脱敏覆盖 `apiKey`、`accessToken`、`clientSecret` 等连写名称，保留 `max_tokens: 5000`。已同步 CONTRACT，paddock 不用改。
+- 四项均先用隔离环境和合成事件复现。改前批准框出现后，`/bin/cat` 确实收到了发送的文字。改后 `status`、`wait` 都报 `blocked`，原因是 `null`，`send` 返回 `not_idle`，终端未收到文字。工具钩子到来后恢复原来的失败原因。另验证了错误与弹框同一时刻及更晚两种情况、退回旧提问后换路径、子代理工具钩子、新旧 helper 和脱敏后的命令输出、events 和 cursor。
+- 前台跑完库内 events、interrupted、adapters、protocol 的 history 及 canter、kimi 的出错测试，共 72 通过、0 失败、原有 3 忽略。`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`git diff --check` 均通过。
+- 复核第 5 条的子代理输入和第 6 条的普通文字误遮按主控决定保留原状。没有需要主控再决定的事。未跑全量或真实 agent，未部署、合并或推送。
+- 这次返工没有遇到额外的坑。
+
+### 交叉审查后第三次返工（2026-12-26）
+
+- 按主控判断三缩小 Codex 出错识别范围，取代第二次返工的弹框时间比较。自最近一次输入起收到过 `PermissionRequest`，本轮就不再从会话记录推断失败。新输入或换主会话时重新算。弹过框的轮次出错后可能一直是 `working` 或 `blocked`，没弹过框的轮次和 `--yolo` 不受影响。已更新 CONTRACT，paddock 不用改。
+- 用隔离环境、合成钩子和 `/bin/cat` 复现了三种误送。先出错再弹框，之后分别来 `PreToolUse` 或 `PostToolUse`，以及先弹框再出错，改前终端都收到了文字。改后弹框报 `blocked`，后续工具钩子报 `working`，`failure` 都为 `null`，`send` 返回 `not_idle`，终端没收到文字。也验证了新输入、换主会话和未弹框时仍能认出失败。
+- 前台跑完库内 events、interrupted、adapters 和 protocol 的 history，73 通过、0 失败、原有 3 忽略。`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`git diff --check` 均通过。
+- 未加标题判断，主会话正常结束时子代理批准框仍开着的老问题留给 R66，普通词误遮未改。未跑全量或真实 agent，未部署、合并或推送。没有额外踩坑，也没有需要主控再决定的事。

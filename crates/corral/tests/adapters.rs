@@ -430,6 +430,11 @@ fn amp_starts_bare_and_reads_the_events_its_plugin_writes() {
         "idle"
     );
 
+    let st = lab.result(lab.cmd().args(["status", "lab/amp"]).output().unwrap());
+    assert_eq!(
+        st["out"]["failure"],
+        json!({"category":"unknown","message":null,"truncated":false,"at":10.0})
+    );
     let stopped = lab.result(
         lab.cmd()
             .args(["stop", "lab/amp", "--timeout", "20"])
@@ -751,6 +756,38 @@ fn start_agy_with(lab: &Lab, name: &str, prompt: &str, env: &[&str]) -> (PathBuf
     }
     std::thread::sleep(Duration::from_millis(50));
     (dir, state_dir)
+}
+
+#[test]
+fn agy_failure_has_only_the_cleaned_first_line() {
+    let lab = Lab::new();
+    let (_, dir) = start_agy(&lab, "lab/agy", "work");
+    fs::write(
+        dir.join("in.Stop"),
+        json!({"conversationId":"c-1","terminationReason":"ERROR",
+        "error":"Request too long\nsecret details"})
+        .to_string(),
+    )
+    .unwrap();
+    assert!(
+        lab.cmd()
+            .args(["keys", "lab/agy", "text:stop", "enter"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let st = lab.result(lab.cmd().args(["status", "lab/agy"]).output().unwrap());
+        if st["out"]["last_event"] == "StopFailure" {
+            assert_eq!(st["out"]["failure"]["category"], "request");
+            assert_eq!(st["out"]["failure"]["message"], "Request too long");
+            break;
+        }
+        assert!(Instant::now() < end, "{st}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]

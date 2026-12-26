@@ -2,7 +2,7 @@
   "omp/no-ui": {
     "settled": {
       "background_running": null,
-      "cursor": 11,
+      "cursor": 12,
       "fmt": 1,
       "input_count": 0,
       "inputs": [],
@@ -71,7 +71,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -118,7 +118,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -165,7 +165,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -212,7 +212,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -271,7 +271,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -335,7 +335,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -391,7 +391,7 @@
   "omp/turns": {
     "settled": {
       "background_running": null,
-      "cursor": 11,
+      "cursor": 12,
       "fmt": 1,
       "input_count": 1,
       "inputs": [
@@ -458,7 +458,7 @@
         [
           114.75,
           "idle",
-          "Stop"
+          "StopFailure"
         ],
         [
           118.6,
@@ -500,7 +500,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -559,7 +559,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -620,7 +620,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -687,7 +687,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -756,7 +756,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -830,7 +830,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -909,7 +909,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -988,7 +988,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1072,7 +1072,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1161,7 +1161,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1262,7 +1262,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1351,7 +1351,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1449,7 +1449,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1474,7 +1474,12 @@
               "reply": "answer",
               "stop": {
                 "cwd": "/tmp",
-                "ev": "Stop",
+                "ev": "StopFailure",
+                "failure": {
+                  "category": "server",
+                  "message": "503 Service Unavailable",
+                  "truncated": false
+                },
                 "has_transcript": true,
                 "inst": "inst",
                 "last_assistant_message": "answer",
@@ -1545,7 +1550,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1640,7 +1645,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1665,7 +1670,12 @@
               "reply": "answer",
               "stop": {
                 "cwd": "/tmp",
-                "ev": "Stop",
+                "ev": "StopFailure",
+                "failure": {
+                  "category": "request",
+                  "message": "bad request",
+                  "truncated": false
+                },
                 "has_transcript": true,
                 "inst": "inst",
                 "last_assistant_message": "answer",
@@ -1750,7 +1760,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1775,7 +1785,12 @@
               "reply": "after end",
               "stop": {
                 "cwd": "/tmp",
-                "ev": "Stop",
+                "ev": "StopFailure",
+                "failure": {
+                  "category": "request",
+                  "message": "bad request",
+                  "truncated": false
+                },
                 "has_transcript": true,
                 "inst": "inst",
                 "last_assistant_message": "answer",
@@ -1854,7 +1869,13 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
+          "failure": {
+            "at": 114.75,
+            "category": "request",
+            "message": "bad request",
+            "truncated": false
+          },
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -1865,7 +1886,7 @@
           ],
           "inst": "inst",
           "interrupted": false,
-          "last_event": "Stop",
+          "last_event": "StopFailure",
           "last_event_t": 114.75,
           "last_prompt": "hi",
           "last_tool": "bash",
@@ -1879,7 +1900,12 @@
               "reply": "after end",
               "stop": {
                 "cwd": "/tmp",
-                "ev": "Stop",
+                "ev": "StopFailure",
+                "failure": {
+                  "category": "limit",
+                  "message": "Rate limit hit",
+                  "truncated": false
+                },
                 "has_transcript": true,
                 "inst": "inst",
                 "last_assistant_message": "after end",
@@ -1930,7 +1956,7 @@
             [
               114.75,
               "idle",
-              "Stop"
+              "StopFailure"
             ]
           ],
           "state": "idle",
@@ -1955,7 +1981,13 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
+          "failure": {
+            "at": 118.1,
+            "category": "limit",
+            "message": "Rate limit hit",
+            "truncated": false
+          },
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2022,7 +2054,7 @@
             [
               114.75,
               "idle",
-              "Stop"
+              "StopFailure"
             ],
             [
               118.6,
@@ -2052,7 +2084,13 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
+          "failure": {
+            "at": 118.1,
+            "category": "limit",
+            "message": "Rate limit hit",
+            "truncated": false
+          },
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2119,7 +2157,7 @@
             [
               114.75,
               "idle",
-              "Stop"
+              "StopFailure"
             ],
             [
               118.6,
@@ -2154,7 +2192,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2221,7 +2259,7 @@
             [
               114.75,
               "idle",
-              "Stop"
+              "StopFailure"
             ],
             [
               118.6,
@@ -2258,7 +2296,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2325,7 +2363,7 @@
             [
               114.75,
               "idle",
-              "Stop"
+              "StopFailure"
             ],
             [
               118.6,
@@ -2362,7 +2400,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2429,7 +2467,7 @@
             [
               114.75,
               "idle",
-              "Stop"
+              "StopFailure"
             ],
             [
               118.6,
@@ -2458,7 +2496,7 @@
   "pi/agent-end": {
     "settled": {
       "background_running": null,
-      "cursor": 11,
+      "cursor": 12,
       "fmt": 1,
       "input_count": 1,
       "inputs": [
@@ -2532,7 +2570,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -2591,7 +2629,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2672,7 +2710,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2739,7 +2777,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2829,7 +2867,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2905,7 +2943,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -2970,7 +3008,7 @@
   "pi/no-ui": {
     "settled": {
       "background_running": null,
-      "cursor": 11,
+      "cursor": 12,
       "fmt": 1,
       "input_count": 1,
       "inputs": [
@@ -3044,7 +3082,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -3103,7 +3141,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -3170,7 +3208,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -3231,7 +3269,7 @@
   "pi/shutdown-without-reason": {
     "settled": {
       "background_running": null,
-      "cursor": 11,
+      "cursor": 12,
       "fmt": 1,
       "input_count": 0,
       "inputs": [],
@@ -3295,7 +3333,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -3352,7 +3390,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -3403,7 +3441,7 @@
   "pi/turns": {
     "settled": {
       "background_running": null,
-      "cursor": 11,
+      "cursor": 12,
       "fmt": 1,
       "input_count": 4,
       "inputs": [
@@ -3534,7 +3572,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -3593,7 +3631,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -3654,7 +3692,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -3723,7 +3761,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -3792,7 +3830,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -3861,7 +3899,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -3928,7 +3966,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -4000,7 +4038,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -4095,7 +4133,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -4182,7 +4220,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -4259,7 +4297,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -4343,7 +4381,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -4430,7 +4468,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -4518,7 +4556,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -4605,7 +4643,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 1,
           "inputs": [
@@ -4692,7 +4730,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 2,
           "inputs": [
@@ -4787,7 +4825,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 3,
           "inputs": [
@@ -4884,7 +4922,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -4983,7 +5021,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -5087,7 +5125,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -5198,7 +5236,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -5314,7 +5352,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -5433,7 +5471,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -5554,7 +5592,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -5680,7 +5718,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -5806,7 +5844,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 4,
           "inputs": [
@@ -5924,7 +5962,7 @@
   "unknown-adapters": {
     "settled": {
       "background_running": null,
-      "cursor": 11,
+      "cursor": 12,
       "fmt": 1,
       "input_count": 0,
       "inputs": [],
@@ -5975,7 +6013,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -6026,7 +6064,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -6077,7 +6115,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],
@@ -6128,7 +6166,7 @@
         },
         "state": {
           "background_running": null,
-          "cursor": 11,
+          "cursor": 12,
           "fmt": 1,
           "input_count": 0,
           "inputs": [],

@@ -68,6 +68,7 @@ struct Translation {
     turn: Option<String>,
     pending_prompt: Option<(String, f64)>,
     message: Option<String>,
+    failure: Option<Value>,
     requests: Vec<Value>,
     agent_requests: Vec<(String, String)>,
     state: String,
@@ -172,6 +173,7 @@ impl Translation {
         let mut t = frame["timestamp"].as_f64().unwrap_or(0.0) / 1000.0;
         let event = match frame["type"].as_str().unwrap_or("") {
             "turn.started" => {
+                self.failure = None;
                 if self.turn.is_none() {
                     self.message = None;
                 }
@@ -207,6 +209,12 @@ impl Translation {
                 self.running = false;
                 self.pending_prompt = None;
                 self.turn = frame["turn"]["status"].as_str().map(str::to_owned);
+                if frame["turn"]["status"] == "failed" {
+                    self.failure = Some(crate::failure::detail(
+                        &Value::Null,
+                        &frame["turn"]["error"]["message"],
+                    ));
+                }
                 None
             }
             "turn.retracted" => {
@@ -298,6 +306,11 @@ impl Translation {
         event
             .into_iter()
             .map(|mut e| {
+                if e["ev"] == "StopFailure"
+                    && let Some(failure) = self.failure.take()
+                {
+                    e["failure"] = failure;
+                }
                 self.state = match e["ev"].as_str().unwrap_or("") {
                     "PermissionRequest" => "blocked",
                     "Stop" | "StopFailure" | "Interrupt" => "idle",
@@ -374,7 +387,7 @@ mod tests {
         for frame in frames {
             consume(&context, &mut tracked, &frame).unwrap();
         }
-        let state = crate::events::read(dir.path(), "i", dir.path(), false).unwrap();
+        let state = crate::events::read(dir.path(), "i", dir.path(), "canter").unwrap();
         assert_eq!(tracked.seq, 6);
         assert_eq!(state["input_count"], 1);
         assert_eq!(state["state"], "idle");
@@ -402,7 +415,7 @@ mod tests {
         };
         initialize(&context,&mut tracked,&json!({"createdAt":0,"lastEventSeq":30,"status":"waiting_approval",
             "turns":[{"status":"inProgress","items":[]}],"pendingRequests":[{"id":"r","kind":{"type":"approval","tool":"shell","arguments":{"command":"\"雪\"\n".repeat(10000)}}}]})).unwrap();
-        let state = crate::events::read(dir.path(), "i", dir.path(), false).unwrap();
+        let state = crate::events::read(dir.path(), "i", dir.path(), "canter").unwrap();
         assert_eq!(tracked.seq, 30);
         assert_eq!(state["input_count"], 0);
         assert!(state["reply"].is_null());
@@ -617,7 +630,7 @@ mod tests {
             f["seq"] = json!(index + 1);
             consume(&context, &mut tracked, &f).unwrap();
             if index == 8 || index == 10 {
-                let state = crate::events::read(dir.path(), "i", dir.path(), false).unwrap();
+                let state = crate::events::read(dir.path(), "i", dir.path(), "canter").unwrap();
                 assert_eq!(state["state"], "idle");
                 assert_eq!(state["interrupted"], true);
                 assert_eq!(state["reply"], "previous reply");
@@ -687,7 +700,7 @@ mod tests {
             .map(|(index, mut f)| {
                 f["seq"] = json!(index + 1);
                 consume(&context, &mut tracked, &f).unwrap();
-                crate::events::read(dir.path(), "i", dir.path(), false).unwrap()
+                crate::events::read(dir.path(), "i", dir.path(), "canter").unwrap()
             })
             .collect()
     }

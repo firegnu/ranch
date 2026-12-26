@@ -7,6 +7,35 @@ static RETRYABLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)overloaded|rate.?limit|too many requests|\b(429|500|502|503|504)\b|unavailable|server.?error|internal.?error|network|connection|socket|fetch failed|timed? ?out|timeout|terminated").unwrap()
 });
 
+// omp 19.8 uses either an HTTP status or a bit set with Class (4096) in errorId.
+// Transient alone says nothing about the cause. PayloadRejected can set the sign bit.
+fn omp_failure(m: &Value) -> Value {
+    let text = &m["errorMessage"];
+    if m["errorStatus"].is_number() {
+        return crate::failure::detail(&m["errorStatus"], text);
+    }
+    let id = m["errorId"].as_i64().unwrap_or_default() as u32;
+    if id & 4096 == 0 {
+        return crate::failure::detail(&m["errorId"], text);
+    }
+    let category = if id & 524288 != 0 {
+        // UsageLimit
+        "limit"
+    } else if id & (16777216 | 1073741824) != 0 {
+        // AuthFailed, OAuthExpiry
+        "auth"
+    } else if id & 262144 != 0 {
+        // Timeout
+        "network"
+    } else if id & (32768 | 8388608 | 2147483648) != 0 {
+        // ContentBlocked, ContextOverflow, PayloadRejected
+        "request"
+    } else {
+        return crate::failure::detail(&Value::Null, text);
+    };
+    crate::failure::summary(category, text)
+}
+
 pub(super) fn settle(s: &mut Value, at: f64, cwd: &Path) {
     let mut ready = Vec::new();
     if let Some(sessions) = s["raw"].as_object_mut() {
@@ -23,7 +52,7 @@ pub(super) fn settle(s: &mut Value, at: f64, cwd: &Path) {
             .total_cmp(&b["t"].as_f64().unwrap())
     });
     for e in ready {
-        apply(s, &e, cwd);
+        apply(s, &e, cwd, None);
     }
 }
 
@@ -53,6 +82,7 @@ pub(super) fn apply_raw(s: &mut Value, e: &Value, cwd: &Path) -> Result<()> {
     let kind = match e["ev"].as_str().unwrap_or("") {
         "session_start" | "session_switch" => {
             r["stop"] = Value::Null;
+            r.as_object_mut().unwrap().remove("failure");
             mapped["source"] = body["reason"].clone();
             "SessionStart"
         }
@@ -66,6 +96,7 @@ pub(super) fn apply_raw(s: &mut Value, e: &Value, cwd: &Path) -> Result<()> {
             return Ok(());
         }
         "before_agent_start" => {
+            r.as_object_mut().unwrap().remove("failure");
             r["reply"] = Value::Null;
             r["stop"] = Value::Null;
             let inputs = r["inputs"].as_array_mut().unwrap();
@@ -106,6 +137,13 @@ pub(super) fn apply_raw(s: &mut Value, e: &Value, cwd: &Path) -> Result<()> {
         }
         "message_end" => {
             let m = &body["message"];
+            if adapter.kind() == "pi" && m["role"] == "assistant" {
+                if m["stopReason"] == "error" {
+                    r["failure"] = crate::failure::detail(&m["errorStatus"], &m["errorMessage"]);
+                } else {
+                    r.as_object_mut().unwrap().remove("failure");
+                }
+            }
             if m["role"] == "assistant"
                 && let Some(parts) = m["content"].as_array()
             {
@@ -123,8 +161,12 @@ pub(super) fn apply_raw(s: &mut Value, e: &Value, cwd: &Path) -> Result<()> {
         }
         "agent_settled" => {
             mapped["last_assistant_message"] = r["reply"].clone();
+            let failure = r.as_object_mut().unwrap().remove("failure");
             if body["aborted"] == true {
                 "Interrupt"
+            } else if let Some(failure) = failure {
+                mapped["failure"] = failure;
+                "StopFailure"
             } else {
                 "Stop"
             }
@@ -145,7 +187,14 @@ pub(super) fn apply_raw(s: &mut Value, e: &Value, cwd: &Path) -> Result<()> {
                             // omp's UserInterrupt flag; errorId also carries other bits.
                             && m["errorId"].as_u64().is_some_and(|id| id & 67108864 != 0)
                     });
-                mapped["ev"] = json!(if interrupted { "Interrupt" } else { "Stop" });
+                mapped["ev"] = if interrupted {
+                    json!("Interrupt")
+                } else if let Some(m) = last.filter(|m| m["stopReason"] == "error") {
+                    mapped["failure"] = omp_failure(m);
+                    json!("StopFailure")
+                } else {
+                    json!("Stop")
+                };
                 mapped["last_assistant_message"] = r["reply"].clone();
                 mapped["t"] =
                     json!(e["t"].as_f64().unwrap_or(0.0) + if retry { 2.5 } else { 0.25 });
@@ -163,7 +212,7 @@ pub(super) fn apply_raw(s: &mut Value, e: &Value, cwd: &Path) -> Result<()> {
         _ => return Ok(()),
     };
     mapped["ev"] = json!(kind);
-    apply(s, &mapped, cwd);
+    apply(s, &mapped, cwd, Some(adapter));
     Ok(())
 }
 
@@ -255,7 +304,12 @@ mod tests {
                     {"role":"toolResult","isError":true,"content":[{"type":"text","text":"[Command aborted]"}]}
                 ]}))
                 .run();
-            assert_eq!(result["settled"]["last_event"], "Stop", "{message}");
+            let expected = if message["stopReason"] == "error" {
+                "StopFailure"
+            } else {
+                "Stop"
+            };
+            assert_eq!(result["settled"]["last_event"], expected, "{message}");
             assert_eq!(result["settled"]["interrupted"], false, "{message}");
         }
     }
@@ -300,8 +354,31 @@ mod tests {
             .run();
         assert_eq!(result["steps"][3]["state"]["state"], "working");
         assert_eq!(result["steps"][4]["state"]["state"], "idle");
-        assert_eq!(result["settled"]["last_event"], "Stop");
+        assert_eq!(result["settled"]["last_event"], "StopFailure");
         assert_eq!(result["settled"]["interrupted"], false);
+    }
+
+    #[test]
+    fn omp_failure_prefers_structured_status_or_flags_over_words() {
+        for (error, category) in [
+            (json!({"errorStatus":403}), "auth"),
+            (json!({"errorId":429}), "limit"),
+            (json!({"errorId":4096 | 8388608}), "request"),
+            (json!({"errorId":4096 | 262144}), "network"),
+        ] {
+            let mut message =
+                json!({"role":"assistant","stopReason":"error","errorMessage":"server error"});
+            message
+                .as_object_mut()
+                .unwrap()
+                .extend(error.as_object().unwrap().clone());
+            let result = Feed::new("omp")
+                .ev("session_start", json!({"reason":"startup"}))
+                .ev("before_agent_start", json!({"prompt":"work"}))
+                .ev("agent_end", json!({"messages":[message]}))
+                .run();
+            assert_eq!(result["settled"]["failure"]["category"], category);
+        }
     }
 
     #[test]

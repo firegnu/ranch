@@ -1143,6 +1143,43 @@ fn question_cancel_keeps_working_and_only_cancelled_turns_are_interrupted() {
 }
 
 #[test]
+fn kimi_failure_uses_hook_details_only_after_the_main_wire_fails() {
+    let lab = Lab::new(
+        r#"printf '%s\n' '{"session_id":"session-test","cwd":"/tmp","source":"startup"}' | "$CORRAL_HELPER" __hook kimi:SessionStart
+printf '%s\n' '{"session_id":"session-test","cwd":"/tmp","prompt":[{"type":"text","text":"hello"}]}' | "$CORRAL_HELPER" __hook kimi:UserPromptSubmit
+printf '%s\n' '{"session_id":"session-test","cwd":"/tmp","turn_id":1,"error_type":"RateLimitError","error_message":"quota exhausted sk-kimiSecret"}' | "$CORRAL_HELPER" __hook kimi:StopFailure
+touch "$HOME/finished"
+exec /bin/cat"#,
+        None,
+    );
+    eventually(|| lab.path("finished").exists());
+    let events = fs::read_to_string(lab.path("pens/test/kimi/events")).unwrap();
+    assert!(!events.contains("kimiSecret"));
+    let hook: Value = serde_json::from_str(events.lines().last().unwrap()).unwrap();
+    let path = std::path::Path::new(hook["transcript_path"].as_str().unwrap());
+    let t = (lab.status()["turn_started"].as_f64().unwrap() * 1000.) as u64;
+    append_wire(
+        path,
+        json!({"type":"turn.prompt","agentId":"main","turnId":1,"time":t+1}),
+    );
+    assert_eq!(lab.status()["state"], "working");
+    assert!(lab.status()["failure"].is_null());
+    append_wire(
+        path,
+        json!({"type":"turn.ended","agentId":"main","turnId":1,"time":t+2,"reason":"failed"}),
+    );
+    let st = lab.status();
+    assert_eq!(st["last_event"], "StopFailure");
+    assert_eq!(st["failure"]["category"], "limit");
+    assert_eq!(st["failure"]["message"], "quota exhausted [已隐去]");
+    let out = lab.out(&["reply", "test/kimi"]);
+    assert_eq!(out.status.code(), Some(1));
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["error"], "no_reply");
+    assert_eq!(reply["failure"], st["failure"]);
+}
+
+#[test]
 fn global_observers_are_silent_and_ignore_inherited_identity_in_a_nested_agent() {
     let lab = Lab::new(
         r#"printf '%s\n' '{"session_id":"session-test","cwd":"/tmp","source":"startup"}' | "$CORRAL_HELPER" __hook kimi:SessionStart > "$HOME/output" 2> "$HOME/errors"

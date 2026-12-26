@@ -39,7 +39,7 @@ fn record(name: &str, dir: &Path, cleaning: bool) -> Option<Value> {
     let estimated = stopped && ended.is_none();
     let mut cursor = if agents::known(kind) {
         let cache = !stopped && ended.is_none();
-        events::snapshot(dir, instance, cwd, agents::adopts_session(kind), cache).ok()?
+        events::snapshot(dir, instance, cwd, kind, cache).ok()?
     } else {
         json!({"segments":[[null,"unknown",null]]})
     };

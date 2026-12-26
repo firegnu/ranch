@@ -1,5 +1,5 @@
 // From Saddle `crates/corral-core/src/events.rs` at commit `a31dea2`; ranch has changed it since.
-use crate::{Error, Result, state};
+use crate::{Error, Result, agents::Adapter, state};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 mod raw;
@@ -20,7 +20,7 @@ pub fn digest(s: &str) -> String {
 fn fresh(instance: &str) -> Value {
     // [start, state, event]. The first start comes from meta.json; the next
     // segment's start (or the agent's exit) closes each segment.
-    json!({"cursor":11,"segments":[[null,"starting",null]],"fmt":1,"inst":instance,"offset":0,"main_session":null,"other_sessions":[],"pending":[],"state":"starting","interrupted":false,"state_started":null,"last_tool":null,"turn_started":null,"last_event":null,"last_event_t":null,"inputs":[],"input_count":0,"last_prompt":null,"reply":null,"reply_t":null,"background_running":null,"raw":{}})
+    json!({"cursor":12,"segments":[[null,"starting",null]],"fmt":1,"inst":instance,"offset":0,"main_session":null,"other_sessions":[],"pending":[],"state":"starting","interrupted":false,"state_started":null,"last_tool":null,"turn_started":null,"last_event":null,"last_event_t":null,"inputs":[],"input_count":0,"last_prompt":null,"reply":null,"reply_t":null,"background_running":null,"raw":{}})
 }
 fn string(v: &Value) -> String {
     match v {
@@ -31,8 +31,18 @@ fn string(v: &Value) -> String {
         _ => v.to_string(),
     }
 }
-fn update(s: &mut Value, e: &Value) {
-    if let Some(path) = e["transcript_path"].as_str().filter(|p| !p.is_empty()) {
+fn update(s: &mut Value, e: &Value, adapter: Option<&dyn Adapter>) {
+    if e["ev"] == "StopFailure"
+        && e.get("failure").is_none()
+        && adapter.is_some_and(|a| a.ignore_stop_failure(s))
+    {
+        return;
+    }
+    if let Some(path) = e["transcript_path"].as_str().filter(|p| !p.is_empty())
+        && (e["ev"] == "SessionStart"
+            || s["transcript_path"].is_null()
+            || !adapter.is_some_and(Adapter::keep_first_transcript))
+    {
         s["transcript_path"] = json!(path);
     }
     let previous = s["state"].clone();
@@ -53,6 +63,10 @@ fn update(s: &mut Value, e: &Value) {
     if let Some(interaction) = e.get("interaction") {
         s["interaction"] = interaction.clone();
     }
+    // A hook may carry details before the main transcript confirms the failed turn.
+    if let Some(hint) = e.get("failure_hint") {
+        s["failure_hint"] = hint.clone();
+    }
     s["last_event_t"] = e["t"].clone();
     match ev {
         "SessionStart" => {
@@ -62,6 +76,11 @@ fn update(s: &mut Value, e: &Value) {
             }
         }
         "UserPromptSubmit" => {
+            s.as_object_mut().unwrap().remove("failure");
+            s.as_object_mut().unwrap().remove("failure_hint");
+            s.as_object_mut()
+                .unwrap()
+                .remove("turn_had_permission_request");
             s["turn_open"] = json!(true);
             s["state"] = json!("working");
             s["interrupted"] = json!(false);
@@ -83,6 +102,7 @@ fn update(s: &mut Value, e: &Value) {
             }
         }
         "PermissionRequest" => {
+            s["turn_had_permission_request"] = json!(true);
             s["state"] = json!("blocked");
             if let Some(v) = e.get("tool_name") {
                 s["last_tool"] = v.clone();
@@ -104,13 +124,24 @@ fn update(s: &mut Value, e: &Value) {
             if ev != "Stop" || e["idle_only"] != true {
                 s["turn_open"] = json!(false);
                 s["interrupted"] = json!(ev == "Interrupt");
+                if ev == "StopFailure" {
+                    let mut failure = e.get("failure").unwrap_or(&e["legacy_failure"]).clone();
+                    if !failure.is_object() {
+                        failure = crate::failure::summary("unknown", &Value::Null);
+                    }
+                    failure["at"] = e["t"].clone();
+                    s["failure"] = failure;
+                } else {
+                    s.as_object_mut().unwrap().remove("failure");
+                }
             }
             if ev == "Stop" {
                 s["background_running"] = e["background_running"].clone();
-                if e["last_assistant_message"].is_string() {
-                    s["reply"] = e["last_assistant_message"].clone();
-                    s["reply_t"] = e["t"].clone();
-                }
+            }
+            // Raw collectors can have reply text even when the last model call failed.
+            if ev != "Interrupt" && e["last_assistant_message"].is_string() {
+                s["reply"] = e["last_assistant_message"].clone();
+                s["reply_t"] = e["t"].clone();
             }
         }
         "SessionEnd" => {
@@ -163,6 +194,11 @@ fn make_main(s: &mut Value, sid: &Value) -> Vec<Value> {
         s.as_object_mut().unwrap().remove("transcript_path");
         s.as_object_mut().unwrap().remove("questions");
         s.as_object_mut().unwrap().remove("command");
+        s.as_object_mut().unwrap().remove("failure");
+        s.as_object_mut().unwrap().remove("failure_hint");
+        s.as_object_mut()
+            .unwrap()
+            .remove("turn_had_permission_request");
         s["turn_open"] = json!(false);
         s["main_session"] = sid.clone();
         s["other_sessions"]
@@ -189,14 +225,14 @@ fn make_main(s: &mut Value, sid: &Value) -> Vec<Value> {
         .retain(|e| &e["session_id"] != sid);
     mine
 }
-fn apply(s: &mut Value, e: &Value, cwd: &Path) {
+fn apply(s: &mut Value, e: &Value, cwd: &Path, adapter: Option<&dyn Adapter>) {
     let sid = &e["session_id"];
     if e["ev"] == "SessionStart" {
         if e["has_transcript"] == true && same_dir(e, cwd) {
             let mine = make_main(s, sid);
-            update(s, e);
+            update(s, e, adapter);
             for e in mine {
-                update(s, &e)
+                update(s, &e, adapter)
             }
         } else {
             if sid != &s["main_session"] {
@@ -217,7 +253,7 @@ fn apply(s: &mut Value, e: &Value, cwd: &Path) {
     }
     if sid.is_null() || sid == &s["main_session"] {
         if !s["main_session"].is_null() {
-            update(s, e)
+            update(s, e, adapter)
         }
     } else if !s["other_sessions"].as_array().unwrap().contains(sid) {
         let a = s["pending"].as_array_mut().unwrap();
@@ -229,7 +265,7 @@ fn apply(s: &mut Value, e: &Value, cwd: &Path) {
 }
 /// For an agent that can lose its session start (`Adapter::adopts_session`): with no main
 /// session yet, the session of the oldest pending event from its directory becomes the main one.
-fn adopt(s: &mut Value, cwd: &Path) {
+fn adopt(s: &mut Value, cwd: &Path, adapter: &dyn Adapter) {
     if !s["main_session"].is_null() {
         return;
     }
@@ -249,19 +285,19 @@ fn adopt(s: &mut Value, cwd: &Path) {
         return;
     };
     for e in make_main(s, &sid) {
-        update(s, &e)
+        update(s, &e, Some(adapter))
     }
 }
-/// The agent's state from its events; `adopt_session` is the agent's `Adapter::adopts_session`.
-pub fn read(dir: &Path, instance: &str, cwd: &Path, adopt_session: bool) -> Result<Value> {
-    snapshot(dir, instance, cwd, adopt_session, true)
+/// The agent's state from its events.
+pub fn read(dir: &Path, instance: &str, cwd: &Path, kind: &str) -> Result<Value> {
+    snapshot(dir, instance, cwd, kind, true)
 }
 
 pub(crate) fn snapshot(
     dir: &Path,
     instance: &str,
     cwd: &Path,
-    adopt_session: bool,
+    kind: &str,
     cache: bool,
 ) -> Result<Value> {
     let f = match File::open(dir.join("events")) {
@@ -271,9 +307,9 @@ pub(crate) fn snapshot(
     };
     let size = f.metadata()?.len();
     let mut s = state::read(dir.join("cursor"));
-    // Older readers do not retain segments. Replay their caches; the event
+    // Older readers do not retain failures. Replay their caches; the event
     // format is unchanged in both directions.
-    if s["cursor"] != 11
+    if s["cursor"] != 12
         || s["inst"] != instance
         || s["offset"].as_u64().is_none_or(|n| n > size)
         || s["segments"].as_array().is_none_or(Vec::is_empty)
@@ -297,12 +333,13 @@ pub(crate) fn snapshot(
     let mut input = BufReader::new(f);
     input.seek(SeekFrom::Start(start))?;
     let mut offset = start;
+    let adapter = crate::agents::find(kind);
     loop {
         let mut line = Vec::new();
         if input.read_until(b'\n', &mut line)? == 0 || line.last() != Some(&b'\n') {
             break;
         }
-        if let Ok(e) = serde_json::from_slice::<Value>(&line)
+        if let Ok(mut e) = serde_json::from_slice::<Value>(&line)
             && e.is_object()
             && e["inst"] == instance
         {
@@ -315,17 +352,34 @@ pub(crate) fn snapshot(
             if e["v"] == 2 {
                 raw::apply_raw(&mut s, &e, cwd)?;
             } else {
-                apply(&mut s, &e, cwd);
+                // Older Claude hooks stored the raw error here. Never treat it as a reply
+                // or copy it unredacted into the pending queue of a different session.
+                if e["ev"] == "StopFailure" {
+                    let message = e.as_object_mut().unwrap().remove("last_assistant_message");
+                    // Keep failure absent until update can check the main turn, even on replay.
+                    if e.get("failure").is_none()
+                        && let Some(text) = message
+                    {
+                        e["legacy_failure"] = crate::failure::detail(&Value::Null, &text);
+                    }
+                }
+                apply(&mut s, &e, cwd, adapter);
             }
         }
         offset += line.len() as u64;
     }
     s["offset"] = json!(offset);
-    if adopt_session {
-        adopt(&mut s, cwd);
+    if let Some(a) = adapter.filter(|a| a.adopts_session()) {
+        adopt(&mut s, cwd, a);
     }
     let now = crate::now();
     raw::settle(&mut s, now, cwd);
+    // Late child hooks can make a closed turn look active again.
+    if (s["turn_open"] == true || matches!(s["state"].as_str(), Some("working" | "blocked")))
+        && let Some(event) = adapter.and_then(|a| a.transcript_failure(&s))
+    {
+        update(&mut s, &event, adapter);
+    }
     trim_segments(&mut s, now);
     if original.is_some_and(|old| old != s) {
         state::write(&dir.join("cursor"), &s)?
@@ -337,14 +391,10 @@ pub(crate) fn snapshot(
 /// notification. A normal end closes the turn; new input and session selection bind its evidence.
 /// Late tool hooks can make an interrupted turn working again; recheck its evidence then,
 /// while a stable interrupted idle needs no further reads.
-pub(crate) fn observe_transcript(
-    dir: &Path,
-    s: &mut Value,
-    adapter: &dyn crate::agents::Adapter,
-) -> Result<()> {
+pub(crate) fn observe_transcript(dir: &Path, s: &mut Value, adapter: &dyn Adapter) -> Result<()> {
     let original = s.clone();
     for event in adapter.transcript_events(s) {
-        update(s, &event);
+        update(s, &event, Some(adapter));
     }
     let needs_transcript = match s["state"].as_str() {
         Some("working" | "blocked") => s["turn_open"] == true || s["interrupted"] == true,
@@ -352,7 +402,7 @@ pub(crate) fn observe_transcript(
         _ => false,
     };
     if needs_transcript && let Some(t) = adapter.transcript_interrupt(s) {
-        update(s, &json!({"ev":"Interrupt", "t":t}));
+        update(s, &json!({"ev":"Interrupt", "t":t}), Some(adapter));
     }
     trim_segments(s, crate::now());
     if *s != original {
@@ -379,7 +429,13 @@ mod tests {
             }
             writeln!(f, "{e}").unwrap();
         }
-        read(dir.path(), "i", dir.path(), adopt).unwrap()
+        read(
+            dir.path(),
+            "i",
+            dir.path(),
+            if adopt { "agy" } else { "claude" },
+        )
+        .unwrap()
     }
 
     #[test]
