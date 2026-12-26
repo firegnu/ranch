@@ -96,6 +96,15 @@ pub fn run() -> i32 {
         hooks::run(args.get(1).map(String::as_str).unwrap_or(""));
         return 0;
     }
+    if args.first().is_some_and(|s| s == "__quota-save") {
+        let _ = agents::quota::save();
+        return 0;
+    }
+    if args.first().is_some_and(|s| s == "__quota-refresh") {
+        close_inherited();
+        let _ = agents::quota::refresh();
+        return 0;
+    }
     if args.first().is_some_and(|s| s == "__after") {
         close_inherited();
         return after::worker(args.get(1).map(String::as_str).unwrap_or(""));

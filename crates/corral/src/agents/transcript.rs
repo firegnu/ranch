@@ -8,26 +8,31 @@ use std::{
 
 /// Return the open file too, so a session check reads the same file even after a rename.
 pub(super) fn tail(snapshot: &Value) -> Option<(File, Vec<u8>)> {
+    let (file, mut bytes) =
+        bounded_tail(snapshot["transcript_path"].as_str()?.as_ref(), 64 * 1024)?;
+    // A partial append is not evidence. Try again at the next poll.
+    if bytes.pop()? != b'\n' {
+        return None;
+    }
+    Some((file, bytes))
+}
+
+pub(super) fn bounded_tail(path: &std::path::Path, limit: u64) -> Option<(File, Vec<u8>)> {
     // Validate the opened FD, including symlink targets, without waiting for a FIFO writer.
     let mut file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
-        .open(snapshot["transcript_path"].as_str()?)
+        .open(path)
         .ok()?;
     let metadata = file.metadata().ok()?;
     if !metadata.is_file() {
         return None;
     }
     // Bound both I/O and allocation, even if the agent appends while we read.
-    const LIMIT: u64 = 64 * 1024;
-    let start = metadata.len().saturating_sub(LIMIT);
+    let start = metadata.len().saturating_sub(limit);
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut bytes = Vec::new();
-    (&mut file).take(LIMIT).read_to_end(&mut bytes).ok()?;
-    // A partial append is not evidence. Try again at the next poll.
-    if bytes.pop()? != b'\n' {
-        return None;
-    }
+    (&mut file).take(limit).read_to_end(&mut bytes).ok()?;
     if start > 0 {
         bytes.drain(..=bytes.iter().position(|b| *b == b'\n')?);
     }

@@ -1228,9 +1228,16 @@ pub fn worker() -> i32 {
             .map(|v| v.as_str().unwrap_or("").to_owned())
             .collect();
         let (helper, warning) = crate::hooks::start_helper()?;
-        let argv = crate::agents::argv(&raw, &dir, cfg["prompt"].as_str(), &helper)?;
         let (mut environment, mut warnings) =
             crate::environment::build(&name, &instance, &dir.join("events"), &cfg["env"]);
+        let argv = crate::agents::argv(
+            &raw,
+            &dir,
+            cfg["prompt"].as_str(),
+            &helper,
+            Path::new(cfg["cwd"].as_str().unwrap()),
+            &environment,
+        )?;
         warnings.extend(warning);
         environment.extend(crate::agents::env(
             &raw[0],

@@ -4,6 +4,51 @@ use super::{Adapter, Launch};
 use crate::Result;
 use serde_json::{Value, json};
 
+fn status_line(launch: &Launch) -> Option<String> {
+    // Claude 2.1.358 uses only the last --settings. Leave explicit overrides alone.
+    if launch.args.iter().any(|a| {
+        matches!(
+            a.split('=').next(),
+            Some("--settings" | "--setting-sources")
+        )
+    }) {
+        return None;
+    }
+    let project = launch.cwd.join(".claude");
+    let user = match launch
+        .env
+        .get("CLAUDE_CONFIG_DIR")
+        .filter(|s| !s.is_empty())
+    {
+        Some(path) => launch.cwd.join(path),
+        None => launch.cwd.join(launch.env.get("HOME")?).join(".claude"),
+    };
+    for path in [
+        project.join("settings.local.json"),
+        project.join("settings.json"),
+        user.join("settings.json"),
+    ] {
+        let Some(settings) = super::quota::read_json::<Value>(&path, 0).ok()? else {
+            continue;
+        };
+        let Some(line) = settings.get("statusLine") else {
+            continue;
+        };
+        let original = line["command"].as_str().filter(|s| !s.trim().is_empty())?;
+        // A sentinel keeps trailing newlines through command substitution. The helper
+        // may still point at an older binary, so only the user's command owns stdout.
+        return Some(format!(
+            r#"__corral_input=$(/bin/cat; printf .)
+printf '%s' "${{__corral_input%.}}" | {} __quota-save >/dev/null 2>&1 || :
+printf '%s' "${{__corral_input%.}}" | (
+{original}
+)"#,
+            launch.helper
+        ));
+    }
+    None
+}
+
 pub struct Claude;
 impl Adapter for Claude {
     fn kind(&self) -> &'static str {
@@ -32,10 +77,11 @@ impl Adapter for Claude {
             }
             hooks[ev] = json!([h]);
         }
-        Ok(vec![
-            "--settings".into(),
-            json!({"hooks":hooks}).to_string(),
-        ])
+        let mut settings = json!({"hooks":hooks});
+        if let Some(command) = status_line(launch) {
+            settings["statusLine"] = json!({"type":"command","command":command});
+        }
+        Ok(vec!["--settings".into(), settings.to_string()])
     }
     /// Measured: exits normally about a second after SIGHUP.
     fn quit_steps(&self) -> Value {

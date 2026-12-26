@@ -19,6 +19,7 @@ use crate::screen::Rule;
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     fs::OpenOptions,
     io::Write,
     os::unix::fs::OpenOptionsExt,
@@ -33,6 +34,7 @@ mod codex;
 mod kimi;
 mod omp;
 mod pi;
+pub(crate) mod quota;
 mod transcript;
 
 /// Registration order is the order `integration status` lists agents in.
@@ -206,6 +208,8 @@ pub(crate) struct Launch<'a> {
     helper: String,
     dir: &'a Path,
     args: &'a [String],
+    cwd: &'a Path,
+    env: &'a BTreeMap<String, String>,
 }
 impl Launch<'_> {
     /// Shell command that records `event` through the namespace's stable helper entry.
@@ -321,6 +325,8 @@ pub fn argv(
     dir: &Path,
     prompt: Option<&str>,
     helper: &Path,
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
 ) -> Result<Vec<String>> {
     let mut out = vec![argv[0].clone()];
     let helper = shell_words::quote(
@@ -335,6 +341,8 @@ pub fn argv(
             helper,
             dir,
             args: &argv[1..],
+            cwd,
+            env,
         })?);
     }
     out.extend_from_slice(&argv[1..]);
@@ -359,6 +367,8 @@ mod tests {
             helper: "helper".into(),
             dir: dir.path(),
             args: &[],
+            cwd: dir.path(),
+            env: &BTreeMap::new(),
         };
         let mut kinds = Vec::new();
         for a in all() {

@@ -61,7 +61,7 @@ pub fn status() -> Result<Value> {
 }
 
 /// The first executable file named `program` in an absolute directory on PATH.
-fn find(program: &str) -> Option<PathBuf> {
+pub(crate) fn find(program: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(program))
@@ -73,8 +73,22 @@ fn find(program: &str) -> Option<PathBuf> {
 
 /// The first non-empty line `program --version` prints, if it succeeds within the timeout.
 fn version(program: &Path) -> Option<String> {
+    let out = output(program, &["--version"], VERSION_TIMEOUT, u64::MAX)?;
+    String::from_utf8_lossy(&out)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(str::to_owned)
+}
+
+pub(crate) fn output(
+    program: &Path,
+    args: &[&str],
+    timeout: Duration,
+    limit: u64,
+) -> Option<Vec<u8>> {
     let mut child = Command::new(program)
-        .arg("--version")
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -82,7 +96,7 @@ fn version(program: &Path) -> Option<String> {
         .spawn()
         .ok()?;
     let group = child.id() as libc::pid_t;
-    let mut stdout = child.stdout.take()?;
+    let mut stdout = child.stdout.take()?.take(limit);
     let (tx, rx) = mpsc::channel();
     // A child the program leaves behind may hold the pipe open, so read on a thread of its own.
     std::thread::spawn(move || {
@@ -90,8 +104,8 @@ fn version(program: &Path) -> Option<String> {
         let _ = stdout.read_to_end(&mut out);
         let _ = tx.send(out);
     });
-    let deadline = Instant::now() + VERSION_TIMEOUT;
-    let out = rx.recv_timeout(VERSION_TIMEOUT).ok();
+    let deadline = Instant::now() + timeout;
+    let out = rx.recv_timeout(timeout).ok();
     let mut status = None;
     while out.is_some() && Instant::now() < deadline {
         if let Ok(Some(s)) = child.try_wait() {
@@ -108,11 +122,7 @@ fn version(program: &Path) -> Option<String> {
     if !status?.success() {
         return None;
     }
-    String::from_utf8_lossy(&out?)
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .map(str::to_owned)
+    out
 }
 
 /// The version a global hook file names as `CORRAL_INTEGRATION = <n>`; files without one are not
