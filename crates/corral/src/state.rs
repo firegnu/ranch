@@ -284,15 +284,30 @@ pub fn started_by(meta: &Value, instance: &Value) -> Value {
     }
 }
 
-pub fn list() -> Result<Vec<Value>> {
+pub(crate) fn labels(dir: &Path, instance: &Value) -> Value {
+    let mut record = read(dir.join("labels.json"));
+    if record["instance"] == *instance && record["labels"].is_object() {
+        record["labels"].take()
+    } else {
+        json!({})
+    }
+}
+
+pub(crate) fn names() -> Result<Vec<String>> {
     fn visit(p: &Path, root: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
         if p != root && (p.join("lock").is_file() || p.join(STOP_LOCK).is_file()) {
             out.push(p.strip_prefix(root).unwrap().to_string_lossy().into_owned())
         }
         for e in fs::read_dir(p)? {
             let e = e?;
-            if e.file_type()?.is_dir() {
-                visit(&e.path(), root, out)?
+            if p == root && e.file_name() == crate::history::DIRECTORY {
+                continue;
+            }
+            if e.file_type()?.is_dir()
+                && let Err(err) = visit(&e.path(), root, out)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(err);
             }
         }
         Ok(())
@@ -304,18 +319,22 @@ pub fn list() -> Result<Vec<Value>> {
     let mut names = Vec::new();
     visit(&root, &root, &mut names)?;
     names.sort();
+    Ok(names)
+}
+
+pub(crate) fn listing_status(name: &str) -> Result<Value> {
+    request_timeout(name, json!({"op":"status"}), Duration::from_secs(5))
+}
+
+pub fn list() -> Result<Vec<Value>> {
+    let root = home();
     let mut agents = Vec::new();
-    for name in names {
-        match request_timeout(&name, json!({"op":"status"}), Duration::from_secs(5)) {
+    for name in names()? {
+        match listing_status(&name) {
             Ok(st) if st["ok"] == true => {
                 let d = dir(&name)?;
                 let m = read(d.join("meta.json"));
-                let l = read(d.join("labels.json"));
-                let labels = if l["instance"] == st["instance"] && l["labels"].is_object() {
-                    l["labels"].clone()
-                } else {
-                    json!({})
-                };
+                let labels = labels(&d, &st["instance"]);
                 agents.push(json!({"name":name,"instance":st["instance"],"kind":m["kind"],"cwd":m["cwd"],"started":st["started"],"labels":labels,"paused":st["paused"] == true,"paused_at":st["paused_at"],"sandbox":crate::sandbox::public(&m),"child_sandbox":crate::child_sandbox::public(&d, &st["instance"]),"started_by":started_by(&m, &st["instance"])}));
                 if let Some(adapter) = crate::agents::find(m["kind"].as_str().unwrap_or(""))
                     && !adapter.unsupported().is_empty()
@@ -335,6 +354,7 @@ pub fn list() -> Result<Vec<Value>> {
                 // Old ls may have removed the name lock but left stop.lock behind.
                 // Recreate it only for orphan cleanup, serialized with same-name start.
                 if let Some(_lock) = lock(&d.join("lock"), stop_lock.is_some())? {
+                    crate::history::archive(&name, &d);
                     for f in FILES {
                         if *f != "lock" {
                             let _ = fs::remove_file(d.join(f));

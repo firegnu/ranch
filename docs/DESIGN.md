@@ -20,6 +20,7 @@
 - Saddle 是保底版（用户 10-05）：不再加新功能。用户 10-07 基本不用 Saddle 了，定“保底规矩放松吧，Saddle 不用再写影响了”：改 ranch 时只按 AGENTS.md 的规矩写明对 paddock 的影响，不再写对 Saddle 的影响，也不再问 Saddle 跟不跟。
 - 单独分发 paddock 时，打包带上 ranch 的某个版本（paddock DESIGN §7）。
 - R60：为让 paddock 按实际派活的 agent 分组，`corral start` 把当时确认的调用者名字和 instance 存进新 agent 的 `meta.json`，这样调用者停掉、同名重开或新 agent 原地升级后，`ls` 和 `status` 仍能给出原记录。`started_by` 只供查询，认不出就记 `null`，不拦启动，R18 的继承检查照旧。
+- R61：`corral history` 把最近 24 小时的状态段和已读位置一起原子写入 `cursor`，复用状态机和增量读取，paddock 定期查询不用重放整个事件文件。`ls` 和同名重开会清掉旧目录里的记录，所以在原有锁内、清理前按 instance 单独存下那次运行的公开字段和状态段。
 
 ## 3. 安装
 

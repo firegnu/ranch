@@ -9,6 +9,7 @@ mod cli;
 mod environment;
 mod events;
 mod freeze;
+mod history;
 mod hooks;
 mod integration;
 mod pen;

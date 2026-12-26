@@ -4,6 +4,47 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
+## `corral history [--since <Unix 秒>]`（R61）
+
+只读查询，一次给出最近 24 小时内运行过的 agent 和各自的状态段，包括已停止或自行退出的。成功退出码 0，标准输出一行 JSON。下例为便于阅读换了行。
+
+```json
+{
+  "ok": true, "now": 1798262702.8, "oldest": 1798176302.8,
+  "agents": [{
+    "name": "paddock/dev-overview-1", "instance": "4de6904848c5",
+    "kind": "claude", "cwd": "/work", "labels": {"task": "P5-216"},
+    "started": 1798260253.2, "started_by": {"name": "paddock/main", "instance": "b0c78222058f"},
+    "ended": null, "ended_estimated": false,
+    "segments": [
+      {"state": "starting", "start": 1798260253.2, "end": 1798260254.0, "event": null},
+      {"state": "idle", "start": 1798260254.0, "end": 1798260255.0, "event": "SessionStart"},
+      {"state": "working", "start": 1798260255.0, "end": 1798260900.1, "event": "UserPromptSubmit"},
+      {"state": "idle", "start": 1798260900.1, "end": null, "event": "Stop"}
+    ]
+  }]
+}
+```
+
+- 时间都是 Unix 秒，可以有小数。`now` 是执行命令的机器的当前时间，供前端对齐远程时间。`oldest` 是 `now` 往前 24 小时。不传 `--since` 或传得更早时，从 `oldest` 查起。参数无效报 `usage`，退出码 1。
+- 按段的结束时间筛选，恰好在查询起点结束的段不返回。跨过起点的段完整返回，`start` 可以早于 `oldest`。每个实例最多保留最近 1000 段，按时间先后给出。仍在继续的段即使两天前就开始了也保留。没有重叠段的实例不列。
+- 每次运行一条，按 `instance` 区分。同名重开各有一条，原地 `upgrade` 或 `recover` 后仍是原来的一条。`name`、`kind`、`cwd`、`labels`、`started`、`started_by` 含义同 `ls`，调用者不明时 `started_by` 为 `null`（见 R60）。
+- 还在跑时，`ended` 和最后一段的 `end` 都为 `null`。退出后两处都给出 `exit.json` 的时间。以上两种情况 `ended_estimated` 都是 `false`。pen 被强杀或机器重启等没有退出记录时，用最后一个事件的时间，没有事件就用 `started`，并标记 `ended_estimated:true`。
+- `state` 取 `starting`、`working`、`blocked`、`idle`、`exiting`、`unknown`。`event` 是进入该段的事件名，和 `status.last_event` 使用相同名称，初始段为 `null`。同一状态内后来的事件不另起一段。`idle` 段的 `StopFailure` 表示出错停下，`Interrupt` 表示被打断，`Stop` 表示正常结束。没有单独的出错状态。不认识的程序（如 `/bin/cat`）只有一段 `unknown`。`ls` 中 `incompatible` 的 agent 不列。
+
+**当前状态以 `corral status` 为准。** 时间线有以下限制。
+
+- amp、agy 和 Kimi 需要看屏幕或标题才能认出的批准框，可能记为 `working` 或 `idle`。
+- Claude Code 按 Esc 打断没有钩子，期间有人查 `status` 才能从会话记录认出。没人查时，`working` 可能持续到下一个事件。Kimi 从会话记录推断的状态也只在查时更新，使用记录中的时间。
+- canter 和服务端断开时，`status` 报 `unknown`，历史保留断开前的状态。
+- Codex、pi、omp 出错停下也报 `Stop`。暂停和恢复没有时间记录，暂停期间沿用暂停前的状态。
+
+**存档和兼容。** 运行中的状态段随增量读取位置保存在 `cursor`，版本从 10 升至 11。新旧 CLI 遇到对方的缓存会从 `events` 重算。部署前已经在跑的 agent 可以回算，部署前就停掉且已清理的没有记录。新版 `ls` 和同名重开在清理前原子写入 `$CORRAL_HOME/.history/<instance>.json`（0600），只存上面一条运行记录的字段。查询结果和存档都不含提问、命令、提示词、回复和标题。存新记录和查历史时删除已结束超过 24 小时的存档。
+
+`ls` 不再列出刚退出的 agent 时就可以查历史。若 `stop` 仍持有 `stop.lock`，直接读取尚未清理的目录。存档失败不影响清理或 `ls`、`start`、`stop` 的输出，失败或由旧版命令清理的记录可能缺失。R51 的锁和同名重开行为不变。
+
+对 paddock 是兼容新增，在自己的任务里接，现有命令和字段不变。旧版 corral 不认识 `history`，报 `usage`、退出码 1，前端当作没有历史。
+
 ## `corral ls` 和 `corral status` 的 `started_by`（R60）
 
 `ls` 的每个 agent 和 `status` 的成功结果增加只读字段 `started_by`，值为调用者的名字和实例组成的对象，例如 `{"name":"paddock/main","instance":"b0c78222058f"}`，或 `null`。`start` 的输出不变。

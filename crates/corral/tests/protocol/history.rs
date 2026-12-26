@@ -101,7 +101,7 @@ fn segments_since_replay_and_archive_only_the_public_fields() {
     let mut old = read(dir.join("cursor"));
     assert_eq!(old["cursor"], 11);
     old["cursor"] = json!(10);
-    old["segments"] = json!([]);
+    old["segments"] = json!([[null, "starting", null]]);
     fs::write(dir.join("cursor"), old.to_string()).unwrap();
     assert_eq!(
         lab.json(&["history", "--since", "0"])["agents"],
@@ -258,7 +258,7 @@ fn upgrade_preserves_segments_once() {
     lab.recognized();
     lab.event(
         "SessionStart",
-        json!({"session_id":"main","cwd":"/tmp","transcript_path":"/tmp/fake"}),
+        json!({"session_id":"main","cwd":"/tmp","transcript_path":lab.root.path().join("transcript")}),
     );
     lab.event(
         "UserPromptSubmit",
@@ -287,7 +287,16 @@ fn upgrade_preserves_segments_once() {
 }
 
 #[test]
-fn stop_record_and_history_survive_listing_and_restart_before_stop_returns() {
+fn stop_keeps_exit_record_while_ls_and_history_read_the_stopped_run() {
+    pending_stop(false);
+}
+
+#[test]
+fn restart_before_stop_returns_keeps_both_runs_in_history() {
+    pending_stop(true);
+}
+
+fn pending_stop(restart: bool) {
     let lab = Lab::new();
     let dir = lab.root.path().join("pens/lab/main");
     let t = now().floor() - 10.0;
@@ -295,7 +304,12 @@ fn stop_record_and_history_survive_listing_and_restart_before_stop_returns() {
     let listener = UnixListener::bind(dir.join("sock")).unwrap();
     let stop = lab
         .cmd()
-        .args(["stop", "lab/main", "--timeout", "3"])
+        .args([
+            "stop",
+            "lab/main",
+            "--timeout",
+            if restart { "0.05" } else { "3" },
+        ])
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
@@ -311,8 +325,7 @@ fn stop_record_and_history_survive_listing_and_restart_before_stop_returns() {
     let ack = r#"{"proto":1,"ok":true,"instance":"abc123"}"#;
     writeln!(accept("status"), "{ack}").unwrap();
     let mut request = accept("stop");
-    // Hold the reply until the next start, as if the caller hadn't been
-    // scheduled again between the stop acknowledgement and the restart.
+    // Keep the caller holding stop.lock until after listing and the optional restart.
     fs::write(
         dir.join("exit.json"),
         json!({
@@ -324,34 +337,44 @@ fn stop_record_and_history_survive_listing_and_restart_before_stop_returns() {
     drop(listener);
     fs::remove_file(dir.join("sock")).unwrap();
     drop(lock);
-    let ls = lab.out(&["ls"]);
-    let pending = lab.out(&["history"]);
-    let (listing, querying, restart) = std::thread::scope(|scope| {
+    let (ls, pending, start) = std::thread::scope(|scope| {
         let listing = scope.spawn(|| lab.out(&["ls"]));
-        let querying = scope.spawn(|| lab.out(&["history"]));
-        let restart = lab.out(&["start", "lab/main", "--", "/bin/cat"]);
-        (listing.join().unwrap(), querying.join().unwrap(), restart)
+        let pending = scope.spawn(|| lab.out(&["history"]));
+        let start = restart.then(|| lab.out(&["start", "lab/main", "--", "/bin/cat"]));
+        (listing.join().unwrap(), pending.join().unwrap(), start)
     });
     writeln!(request, "{ack}").unwrap();
     drop(request);
     let stopped = stop.wait_with_output().unwrap();
-    assert!(
-        restart.status.success(),
-        "{}",
-        String::from_utf8_lossy(&restart.stdout)
-    );
-    assert!(listing.status.success());
-    assert_eq!(
-        serde_json::from_slice::<Value>(&ls.stdout).unwrap()["agents"],
-        json!([])
-    );
-    assert_eq!(
-        serde_json::from_slice::<Value>(&stopped.stdout).unwrap(),
-        json!({
-            "ok":true,"name":"lab/main","instance":"abc123","exit_code":0,"stopped_by":"SIGHUP"
-        })
-    );
-    for out in [pending, querying, lab.out(&["history"])] {
+    if let Some(start) = start {
+        assert!(
+            start.status.success(),
+            "{}",
+            String::from_utf8_lossy(&start.stdout)
+        );
+        let new: Value = serde_json::from_slice(&start.stdout).unwrap();
+        let history = lab.json(&["history"]);
+        let runs = history["agents"].as_array().unwrap();
+        assert_eq!(runs.len(), 2);
+        assert!(
+            runs.iter()
+                .any(|a| a["instance"] == new["instance"] && a["ended"].is_null())
+        );
+    } else {
+        assert!(ls.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&ls.stdout).unwrap()["agents"],
+            json!([])
+        );
+        assert!(stopped.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&stopped.stdout).unwrap(),
+            json!({
+                "ok":true,"name":"lab/main","instance":"abc123","exit_code":0,"stopped_by":"SIGHUP"
+            })
+        );
+    }
+    for out in [pending, lab.out(&["history"])] {
         assert!(
             out.status.success(),
             "{}",
@@ -366,6 +389,85 @@ fn stop_record_and_history_survive_listing_and_restart_before_stop_returns() {
             .collect();
         assert_eq!(old.len(), 1);
         assert_eq!(old[0]["ended"], t + 5.0);
-        assert_eq!(old[0]["segments"][1]["end"], t + 5.0);
+        assert_eq!(
+            old[0]["segments"],
+            json!([
+                {"state":"starting","start":t,"end":t+1.0,"event":null},
+                {"state":"idle","start":t+1.0,"end":t+5.0,"event":"SessionStart"}
+            ])
+        );
     }
+}
+
+#[test]
+#[ignore = "R61 one-shot timing comparison, run explicitly in release mode"]
+fn warm_history_cost() {
+    use std::time::Instant;
+
+    let lab = Lab::new();
+    let program = lab.root.path().join("claude");
+    fs::write(&program, "#!/bin/sh\nexec /bin/cat\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    struct Pens<'a>(&'a Lab, Vec<String>);
+    impl Drop for Pens<'_> {
+        fn drop(&mut self) {
+            for name in &self.1 {
+                let _ = self.0.out(&["stop", name]);
+            }
+        }
+    }
+    let mut pens = Pens(&lab, Vec::new());
+    for i in 0..20 {
+        pens.1.push(format!("bench/a{i}"));
+        let name = pens.1.last().unwrap();
+        let start = lab.json(&[
+            "start",
+            name,
+            "--cwd",
+            "/tmp",
+            "--",
+            program.to_str().unwrap(),
+        ]);
+        let dir = lab.root.path().join("pens").join(name);
+        let events = dir.join("events");
+        let mut file = std::io::BufWriter::new(fs::File::create(&events).unwrap());
+        let t = now();
+        for i in 0..5000 {
+            let ev = match i {
+                0 => "SessionStart",
+                i if i % 2 == 1 => "PreToolUse",
+                _ => "PermissionRequest",
+            };
+            writeln!(
+                file,
+                "{}",
+                json!({
+                    "v":1,"inst":start["instance"],"session_id":"main","has_transcript":true,
+                    "cwd":"/tmp","t":t + f64::from(i)*0.000001,"ev":ev
+                })
+            )
+            .unwrap();
+        }
+        file.flush().unwrap();
+        lab.json(&["status", name]);
+        let cursor = read(dir.join("cursor"));
+        assert_eq!(cursor["offset"], fs::metadata(&events).unwrap().len());
+        assert_eq!(cursor["segments"].as_array().unwrap().len(), 1000);
+    }
+    let measure = |op: &str| {
+        let begin = Instant::now();
+        let out = lab.out(&[op]);
+        let elapsed = begin.elapsed();
+        eprintln!("{op}: {elapsed:?} ({} bytes)", out.stdout.len());
+        (elapsed, out)
+    };
+    let (ls_time, ls) = measure("ls");
+    let (history_time, history) = measure("history");
+    drop(pens);
+    for out in [ls, history] {
+        assert!(out.status.success());
+        let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(value["agents"].as_array().unwrap().len(), 20);
+    }
+    assert!(history_time <= ls_time + std::time::Duration::from_millis(50));
 }
