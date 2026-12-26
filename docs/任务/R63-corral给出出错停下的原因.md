@@ -91,3 +91,11 @@
 - 拿主意的地方：没有需要主控决定的事。Codex 的 task_complete 只有轮号，候选记录在末尾 64 KiB 内找到后，再用同一文件的首行 session_meta 核对主会话。omp 19.8.14 决定重试时会发 willContinue，保留原结算延迟。Kimi 按主 wire 确认失败，钩子只供原因。旧 omp 缺续跑标记且延迟过长、Kimi 钩子缺轮号时的限制写在 CONTRACT。
 - 没做的事：未做 R64、未改前端、pony 或技能，未部署、合并或推送。除 Claude Code 和 Codex 外六家只做合成测试。部署时 Claude Code 要换共用 helper，agy、Kimi 取决于启动时的 helper 路径，canter 要新版 pen。Codex、pi、omp、amp 不用重开。
 - 踩过的坑：最初 Codex 没收到本机 401，给回环地址设 NO_PROXY 且让假服务器读完请求体再回包后，才稳定拿到结构化状态码。Claude Code 遇到 401 也会自动重试，实测限制重试后才收到最终 StopFailure。
+
+### 交叉审查后第一次返工（2026-12-26）
+
+- Codex 每个主会话只认第一条非空会话记录路径，换会话重新取。迟到的工具或权限钩子使状态回到 `working` 或 `blocked` 时会再查记录。Claude Code 忽略带 `agent_id` 的 `StopFailure`，主会话已空闲且本轮已结束时也忽略迟到的失败。三个命令只在 `idle` 时给出原因，缓存照旧保留。paddock 不用改。
+- 按主控指定范围，落盘前去掉各协议网址里的账号密码、查询串和片段，遮盖指定名称后的短密钥以及 `Basic`、`AKIA`、`glpat-` 凭证。`account_on_hold` 归 auth，`flex_unavailable` 和 `policy_capacity_unavailable` 归 server。已更新 CONTRACT 对应表和限制。旧 helper 没留下 `agent_id`，主轮进行中仍分不出子代理失败。无需主控再决定。
+- 六项行为改动都先用隔离环境中的合成事件复现再修正。覆盖 Codex 换会话、wait 和提醒送达，Claude 子代理、迟到事件和 R24 打断，非空闲时输出与缓存的区别，以及错误分类和脱敏后的命令输出、events、cursor。前台跑完 interrupted、adapters、protocol 的 history、canter 和 kimi 的出错测试，合计 61 通过、0 失败、原有 3 忽略。cargo fmt --check、cargo clippy --all-targets -- -D warnings 和 git diff --check 均通过。
+- 按主控判断，审查第 7 条的 64 KiB 上限不改，第 8 条只在 CONTRACT 补一句旧版重建缓存后状态可能回退。未重跑全量或真实 agent，未部署、合并或推送。
+- 踩过的坑是 R24 合成钩子发送前会先查状态，复用的打断标记让下一轮在结束钩子到达前就被判为打断。调整测试里标记出现的顺序，保留原断言并核对结束事件。初版短密钥规则还漏掉了引号中的 Bearer 值和带空格的密码，补测试后已修正。

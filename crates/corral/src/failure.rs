@@ -3,11 +3,19 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
-static QUERY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(https?://[^\s?]+)\?\S*").unwrap());
+static URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)([a-z][a-z0-9+.-]*://)(?:[^\s/?#]*@)?([^\s?#]*)(?:[?#]\S*)?").unwrap()
+});
 static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)bearer\s+"?[^\s",;]+|(?-u:\b)sk-[a-z0-9._~+/=-]+|[a-z0-9_+/=-]{32,}"#)
-        .unwrap()
+    Regex::new(
+        r#"(?ix)
+        (?P<label>(?-u:\b)(?:[a-z0-9]+[_-])*(?:key|token|secret|password)["']?\s*[:=]\s*)
+            (?:(?:bearer|basic)\s+)?(?:"[^"]*"?|'[^']*'?|[^\s",;']+)
+        | (?:bearer|basic)\s+"?[^\s",;]+
+        | (?-u:\b)(?:sk-[a-z0-9._~+/=-]+|akia[a-z0-9]{16}\b|glpat-[a-z0-9_-]+)
+        | [a-z0-9_+/=-]{32,}"#,
+    )
+    .unwrap()
 });
 static STATUS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -53,6 +61,7 @@ fn category(code: &Value, text: &str) -> &'static str {
         | "permissiondeniederror"
         | "unauthorized"
         | "cloud_credential_error"
+        | "account_on_hold"
         | "oauth_org_not_allowed"
         | "verification_required" => "auth",
         "network_error"
@@ -67,6 +76,8 @@ fn category(code: &Value, text: &str) -> &'static str {
         | "internalservererror"
         | "overloaded"
         | "overloaded_error"
+        | "flex_unavailable"
+        | "policy_capacity_unavailable"
         | "server_overloaded" => "server",
         "invalid_request"
         | "invalid_request_error"
@@ -130,8 +141,8 @@ pub(crate) fn summary(category: &str, message: &Value) -> Value {
         .split(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
         .next()
         .unwrap();
-    let clean = QUERY.replace_all(line, "$1");
-    let clean = SECRET.replace_all(&clean, "[已隐去]");
+    let clean = URL.replace_all(line, "$1$2");
+    let clean = SECRET.replace_all(&clean, "$label[已隐去]");
     let mut chars = clean.chars();
     let message: String = chars.by_ref().take(200).collect();
     json!({"category":category, "message":(!message.is_empty()).then_some(message),

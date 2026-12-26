@@ -52,7 +52,7 @@ pub(super) fn settle(s: &mut Value, at: f64, cwd: &Path) {
             .total_cmp(&b["t"].as_f64().unwrap())
     });
     for e in ready {
-        apply(s, &e, cwd);
+        apply(s, &e, cwd, None);
     }
 }
 
@@ -212,7 +212,7 @@ pub(super) fn apply_raw(s: &mut Value, e: &Value, cwd: &Path) -> Result<()> {
         _ => return Ok(()),
     };
     mapped["ev"] = json!(kind);
-    apply(s, &mapped, cwd);
+    apply(s, &mapped, cwd, Some(adapter));
     Ok(())
 }
 

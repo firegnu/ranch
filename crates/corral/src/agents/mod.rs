@@ -131,6 +131,14 @@ pub(crate) trait Adapter: Sync {
     fn adopts_session(&self) -> bool {
         false
     }
+    /// Later hooks may use a child transcript with the main session id.
+    fn keep_first_transcript(&self) -> bool {
+        false
+    }
+    /// Some hooks can report a failure after the main turn has already ended.
+    fn ignore_stop_failure(&self, _snapshot: &Value) -> bool {
+        false
+    }
     /// An explicit interruption in the current turn's transcript, when hooks cannot report it.
     fn transcript_interrupt(&self, _snapshot: &Value) -> Option<f64> {
         None

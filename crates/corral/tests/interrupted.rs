@@ -189,6 +189,7 @@ fn claude_failure_is_redacted_before_storage_and_cleared_on_input() {
     );
     lab.event("Stop", json!({"last_assistant_message":"ok"}));
     assert!(lab.json(&["reply", "test/work"]).get("failure").is_none());
+    lab.event("UserPromptSubmit", json!({"prompt":"fourth"}));
     lab.hook("StopFailure", json!({"session_id":"main","error":"authentication_failed","last_assistant_message":"invalid key\nmore"}));
     assert_eq!(
         lab.json(&["status", "test/work"])["failure"]["message"],
@@ -202,13 +203,170 @@ fn claude_failure_is_redacted_before_storage_and_cleared_on_input() {
     for (error, category) in [
         ("overloaded", "server"),
         ("cloud_credential_error", "auth"),
+        ("account_on_hold", "auth"),
         ("rate_limit", "limit"),
         ("invalid_request", "request"),
     ] {
+        lab.event("UserPromptSubmit", json!({"session_id":"next"}));
         lab.hook("StopFailure", json!({"session_id":"next","error":error}));
         let st = lab.json(&["status", "test/work"]);
         assert_eq!(st["failure"]["category"], category, "{error}");
         assert!(st["failure"]["message"].is_null());
+    }
+}
+
+#[test]
+fn claude_ignores_child_failure_while_main_is_working() {
+    let lab = Lab::new();
+    lab.event("UserPromptSubmit", json!({}));
+    lab.hook(
+        "StopFailure",
+        json!({"session_id":"main","agent_id":"child","error":"rate_limit"}),
+    );
+    let st = lab.json(&["status", "test/work"]);
+    assert_eq!(st["state"], "working");
+    assert_eq!(st["last_event"], "UserPromptSubmit");
+    assert!(st["failure"].is_null());
+}
+
+#[test]
+fn claude_ignores_child_failure_after_normal_stop() {
+    let lab = Lab::new();
+    lab.hook(
+        "StopFailure",
+        json!({"session_id":"main","agent_id":"child","error":"rate_limit"}),
+    );
+    let st = lab.json(&["status", "test/work"]);
+    assert_eq!(st["state"], "idle");
+    assert_eq!(st["last_event"], "Stop");
+    assert!(st["failure"].is_null());
+    assert!(lab.json(&["reply", "test/work"]).get("failure").is_none());
+}
+
+#[test]
+fn claude_ignores_late_failure_only_when_idle_and_closed() {
+    let lab = Lab::new();
+    lab.hook(
+        "StopFailure",
+        json!({"session_id":"main","error":"rate_limit"}),
+    );
+    let st = lab.json(&["status", "test/work"]);
+    assert_eq!(st["last_event"], "Stop");
+    assert!(st["failure"].is_null());
+
+    lab.event("Stop", json!({"background_running":0}));
+    lab.event("UserPromptSubmit", json!({}));
+    lab.event("Notification", json!({"notification_type":"idle_prompt"}));
+    assert_eq!(lab.json(&["status", "test/work"])["state"], "idle");
+    lab.hook(
+        "StopFailure",
+        json!({"session_id":"main","error":"billing_error"}),
+    );
+    let failed = lab.json(&["status", "test/work"]);
+    assert_eq!(failed["failure"]["category"], "limit");
+    lab.hook(
+        "StopFailure",
+        json!({"session_id":"main","error":"server_error"}),
+    );
+    let late = lab.json(&["status", "test/work"]);
+    assert_eq!(late["last_event_at"], failed["last_event_at"]);
+    assert_eq!(late["failure"], failed["failure"]);
+}
+
+#[test]
+fn claude_failure_is_only_public_while_idle() {
+    let lab = Lab::new();
+    lab.event("Stop", json!({"background_running":0}));
+    lab.event("UserPromptSubmit", json!({}));
+    lab.hook(
+        "StopFailure",
+        json!({"session_id":"main","error":"billing_error"}),
+    );
+    let failure = lab.json(&["status", "test/work"])["failure"].clone();
+    assert_eq!(failure["category"], "limit");
+    for (ev, state) in [("PreToolUse", "working"), ("PermissionRequest", "blocked")] {
+        lab.event(ev, json!({"tool_name":"Bash"}));
+        let st = lab.json(&["status", "test/work"]);
+        assert_eq!(st["state"], state);
+        assert_eq!(st.get("failure"), Some(&Value::Null));
+        assert!(lab.json(&["reply", "test/work"]).get("failure").is_none());
+        let wait = if state == "working" {
+            let out = lab.out(&["wait", "test/work", "--timeout", "0.2"]);
+            assert_eq!(out.status.code(), Some(4));
+            serde_json::from_slice(&out.stdout).unwrap()
+        } else {
+            lab.json(&["wait", "test/work", "--timeout", "3"])
+        };
+        assert_eq!(wait["state"], state);
+        assert_eq!(wait.get("failure"), Some(&Value::Null));
+    }
+    lab.event("PostToolUse", json!({}));
+    lab.event("Notification", json!({"notification_type":"idle_prompt"}));
+    assert_eq!(lab.json(&["status", "test/work"])["failure"], failure);
+}
+
+#[test]
+fn claude_failure_strips_url_credentials_queries_and_fragments() {
+    check_redaction(
+        "https://alice:hunter2pw@proxy.corp.test/v1 http://user:p4ss@10.0.0.1:8080 socks5://bob:s3cret@127.0.0.1:1080 wss://api.test/v1?api_key=shortkey123 https://api.test/cb#access_token=short-frag-123",
+        "https://proxy.corp.test/v1 http://10.0.0.1:8080 socks5://127.0.0.1:1080 wss://api.test/v1 https://api.test/cb",
+        &[
+            "alice:",
+            "hunter2pw",
+            "user:p4ss",
+            "bob:s3cret",
+            "shortkey123",
+            "short-frag-123",
+        ],
+    );
+}
+
+#[test]
+fn claude_failure_redacts_short_secrets() {
+    check_redaction(
+        r#"key: Bearer "quotedValue" password="firstPart secondPart""#,
+        "key: [已隐去] password=[已隐去]",
+        &["quotedValue", "firstPart", "secondPart"],
+    );
+    let aws = format!("AKIA{}", "X".repeat(16));
+    let gitlab = format!("glpat-{}", "y".repeat(20));
+    check_redaction(
+        &format!(
+            "api_key=abcd1234efgh5678 x-api-key: hiddenKey token: demoToken secret=demoSecret password=demoPass Authorization: Basic YTpi {aws} {gitlab}"
+        ),
+        "api_key=[已隐去] x-api-key: [已隐去] token: [已隐去] secret=[已隐去] password=[已隐去] Authorization: [已隐去] [已隐去] [已隐去]",
+        &[
+            "abcd1234efgh5678",
+            "hiddenKey",
+            "demoToken",
+            "demoSecret",
+            "demoPass",
+            "YTpi",
+            &aws,
+            &gitlab,
+        ],
+    );
+}
+
+fn check_redaction(message: &str, clean: &str, secrets: &[&str]) {
+    let lab = Lab::new();
+    lab.event("UserPromptSubmit", json!({}));
+    lab.hook(
+        "StopFailure",
+        json!({"session_id":"main","error":"server_error","last_assistant_message":message}),
+    );
+    for args in [
+        &["status", "test/work"][..],
+        &["wait", "test/work", "--timeout", "3"],
+        &["reply", "test/work"],
+    ] {
+        assert_eq!(lab.json(args)["failure"]["message"], clean, "{args:?}");
+    }
+    for file in ["events", "cursor"] {
+        let data = fs::read_to_string(lab.0.path().join("pens/test/work").join(file)).unwrap();
+        for secret in secrets {
+            assert!(!data.contains(secret), "{file}: {secret}");
+        }
     }
 }
 
@@ -257,6 +415,60 @@ fn codex_failure_ends_wait_and_delivers_the_reminder_only_for_this_turn() {
 }
 
 #[test]
+fn codex_failure_uses_the_first_transcript_of_each_main_session() {
+    let lab = Lab::with_kind("codex");
+    for session in ["main", "next"] {
+        let path = lab.0.path().join(format!("{session}.jsonl"));
+        lab.hook(
+            "SessionStart",
+            json!({"session_id":session,"cwd":"/tmp","transcript_path":path}),
+        );
+        lab.event(
+            "UserPromptSubmit",
+            json!({"session_id":session,"t":1704067200.0}),
+        );
+        // Older helpers did not keep agent_id on a child's tool hooks.
+        lab.event(
+            "PostToolUse",
+            json!({"session_id":session,"transcript_path":lab.0.path().join("child.jsonl")}),
+        );
+        let id = lab.reminder("15");
+        codex_failed_turn(&path, session);
+        let st = lab.json(&["status", "test/work"]);
+        assert_eq!(st["state"], "idle", "{session}");
+        assert_eq!(st["failure"]["category"], "server");
+        assert_eq!(
+            lab.json(&["wait", "test/work", "--timeout", "3"])["result"],
+            "idle"
+        );
+        assert_eq!(lab.delivered(&id)["wait_result"]["result"], "idle");
+    }
+}
+
+fn codex_failed_turn(path: &std::path::Path, session: &str) {
+    let header = json!({"type":"session_meta","payload":{"id":session}});
+    let end = json!({"timestamp":"2024-01-01T00:00:01.123Z","type":"event_msg",
+        "payload":{"type":"task_complete","error":{"codex_error_info":"internal_server_error"}}});
+    fs::write(path, format!("{header}\n{end}\n")).unwrap();
+}
+
+#[test]
+fn codex_failure_is_rechecked_after_late_tool_and_permission_hooks() {
+    let lab = Lab::with_kind("codex");
+    lab.transcript_turn();
+    codex_failed_turn(&lab.0.path().join("transcript.jsonl"), "main");
+    let first = lab.json(&["status", "test/work"]);
+    assert_eq!(first["last_event"], "StopFailure");
+    for ev in ["PreToolUse", "PermissionRequest"] {
+        lab.event(ev, json!({"tool_name":"Bash"}));
+        let st = lab.json(&["status", "test/work"]);
+        assert_eq!(st["state"], "idle", "{ev}");
+        assert_eq!(st["last_event"], "StopFailure");
+        assert_eq!(st["failure"], first["failure"]);
+    }
+}
+
+#[test]
 fn codex_failure_is_visible_to_history_before_status_and_cached_without_secrets() {
     let lab = Lab::with_kind("codex");
     lab.transcript_turn();
@@ -269,6 +481,8 @@ fn codex_failure_is_visible_to_history_before_status_and_cached_without_secrets(
             "limit",
         ),
         (json!("internal_server_error"), "failed", "server"),
+        (json!("flex_unavailable"), "failed", "server"),
+        (json!("policy_capacity_unavailable"), "failed", "server"),
         (json!("rate_limit_exceeded"), "failed", "limit"),
         (
             json!({"http_connection_failed":{"http_status_code":null}}),
@@ -698,10 +912,14 @@ fn claude_cursor_recovery(legacy: bool) {
     );
     // A real end remains authoritative even after another notification and a cache rebuild.
     for end in ["Stop", "StopFailure"] {
+        if end == "StopFailure" {
+            lab.event("UserPromptSubmit", json!({"prompt":"next"}));
+        }
         lab.event(
             end,
             json!({"last_assistant_message":"finished", "background_running":0}),
         );
+        assert_eq!(lab.json(&["status", "test/work"])["last_event"], end);
         lab.event("Notification", json!({"notification_type":"idle_prompt"}));
         fs::remove_file(&cursor_path).unwrap();
         assert_eq!(lab.json(&["status", "test/work"])["interrupted"], false);
@@ -799,6 +1017,14 @@ fn claude_late_tool_hook(event: &str) {
     lab.transcript_turn();
     lab.transcript("[Request interrupted by user]", "2024-01-01T00:00:01.000Z");
     assert_eq!(lab.json(&["status", "test/work"])["state"], "idle");
+    lab.hook(
+        "StopFailure",
+        json!({"session_id":"main","error":"rate_limit"}),
+    );
+    let interrupted = lab.json(&["status", "test/work"]);
+    assert_eq!(interrupted["last_event"], "Interrupt");
+    assert!(interrupted["failure"].is_null());
+    assert_eq!(interrupted["interrupted"], true);
     let tool = json!({
         "session_id":"main", "transcript_path":lab.0.path().join("transcript.jsonl"),
         "agent_id":"background-agent", "tool_name":"Bash"
@@ -855,11 +1081,20 @@ fn claude_late_tool_hook(event: &str) {
     assert_eq!(lab.json(&["reply", "test/work"])["text"], "new reply");
     // Even a current marker cannot reopen a normally ended turn after another tool hook.
     for end in ["Stop", "StopFailure"] {
+        // hook() queries status first. Only expose the marker once the end has arrived.
+        lab.transcript("continue", "2024-01-01T00:00:00.000Z");
         lab.transcript_turn();
+        assert_eq!(
+            lab.json(&["status", "test/work"])["state"],
+            "working",
+            "{end}"
+        );
         lab.hook(
             end,
             json!({"session_id":"main", "last_assistant_message":"finished"}),
         );
+        lab.transcript("[Request interrupted by user]", "2024-01-01T00:00:01.000Z");
+        assert_eq!(lab.json(&["status", "test/work"])["last_event"], end);
         lab.hook(event, tool.clone());
         let st = lab.json(&["status", "test/work"]);
         assert_eq!(st["state"], "working");

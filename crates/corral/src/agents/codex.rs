@@ -49,6 +49,9 @@ impl Adapter for Codex {
     fn skill_targets(&self) -> &'static [&'static str] {
         &["codex"]
     }
+    fn keep_first_transcript(&self) -> bool {
+        true
+    }
     fn transcript_failure(&self, snapshot: &Value) -> Option<Value> {
         use std::io::{BufRead, BufReader, Read, Seek};
 

@@ -204,7 +204,6 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
             ("turn_started", "turn_started"),
             ("last_event", "last_event"),
             ("last_event_at", "last_event_t"),
-            ("failure", "failure"),
         ] {
             public[a] = snap[b].clone();
         }
@@ -245,12 +244,16 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
             .is_none_or(|t| now() - t > 20.)
         {
             public["state"] = json!("unknown");
-            public["failure"] = Value::Null;
             public["state_started"] = Value::Null;
             public["interaction"] = Value::Null;
             public.as_object_mut().unwrap().remove("questions");
             public.as_object_mut().unwrap().remove("command");
         }
+    }
+    if public["state"] == "idle"
+        && let Some(snap) = &snapshot
+    {
+        public["failure"] = snap["failure"].clone();
     }
     Ok(Status {
         public,

@@ -44,6 +44,9 @@ impl Adapter for Claude {
     fn skill_targets(&self) -> &'static [&'static str] {
         &["claude"]
     }
+    fn ignore_stop_failure(&self, snapshot: &Value) -> bool {
+        snapshot["state"] == "idle" && snapshot["turn_open"] == false
+    }
     fn transcript_interrupt(&self, snapshot: &Value) -> Option<f64> {
         let input_t = snapshot["turn_started"].as_f64()?;
         let (_, tail) = super::transcript::tail(snapshot)?;
