@@ -19,6 +19,7 @@
 - pony（R38）的位置也归 ranch：`~/.pony/`（配置、凭证、状态、日志，见 §10）、`~/.local/bin/pony`、`~/Library/LaunchAgents/local.ranch.pony.plist`（launchd 用户服务）。前端同样只通过命令用它：paddock 读 `pony status` 的 JSON（`docs/CONTRACT.md`），不读 `~/.pony`。
 - Saddle 是保底版（用户 10-05）：不再加新功能。用户 10-07 基本不用 Saddle 了，定“保底规矩放松吧，Saddle 不用再写影响了”：改 ranch 时只按 AGENTS.md 的规矩写明对 paddock 的影响，不再写对 Saddle 的影响，也不再问 Saddle 跟不跟。
 - 单独分发 paddock 时，打包带上 ranch 的某个版本（paddock DESIGN §7）。
+- R60：为让 paddock 按实际派活的 agent 分组，`corral start` 把当时确认的调用者名字和 instance 存进新 agent 的 `meta.json`，这样调用者停掉、同名重开或新 agent 原地升级后，`ls` 和 `status` 仍能给出原记录。`started_by` 只供查询，认不出就记 `null`，不拦启动，R18 的继承检查照旧。
 
 ## 3. 安装
 

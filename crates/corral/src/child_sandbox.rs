@@ -1,16 +1,29 @@
 //! A running agent's policy for subsequent child starts; independent of pen versions.
 use crate::{Error, Result, sandbox, state};
 use serde_json::{Value, json};
-use std::{fs, io::ErrorKind, path::Path};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
+
+fn caller() -> Option<(String, String, PathBuf)> {
+    let name = std::env::var("CORRAL_NAME").ok()?;
+    let instance = std::env::var("CORRAL_INSTANCE").ok()?;
+    let dir = state::dir(&name).ok()?;
+    Some((name, instance, dir))
+}
+
+pub fn started_by() -> Option<Value> {
+    let (name, instance, dir) = caller()?;
+    // Attribution is optional even when the caller's identity cannot be checked.
+    current_instance(&dir, &instance)
+        .ok()?
+        .then(|| json!({"name":name,"instance":instance}))
+}
 
 pub fn inherited() -> Result<Option<String>> {
-    let (Ok(name), Ok(instance)) = (
-        std::env::var("CORRAL_NAME"),
-        std::env::var("CORRAL_INSTANCE"),
-    ) else {
-        return Ok(None);
-    };
-    let Ok(dir) = state::dir(&name) else {
+    let Some((_, instance, dir)) = caller() else {
         return Ok(None);
     };
     // Snapshot the policy before checking liveness. Missing/cleared/stale policies

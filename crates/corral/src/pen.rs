@@ -1402,6 +1402,7 @@ pub fn worker() -> i32 {
         }
         pen.metadata = json!({"name":name,"instance":pen.instance,"proto":1,"kind":kind,"cwd":cfg["cwd"],"argv":argv,"started":started,"pen_pid":std::process::id(),"agent_pid":pen.agent,"version":env!("CARGO_PKG_VERSION"),"has_prompt":cfg["prompt"].is_string(),"exe":crate::executable()?,"upgrade_capable":true});
         pen.metadata["sandbox"] = cfg["sandbox"].clone();
+        pen.metadata["started_by"] = cfg["started_by"].clone();
         state::write(&pen.dir.join("meta.json"), &pen.metadata)?;
         // Ready is the only stdout record. Closing its writer lets the short-lived start command exit.
         let mut ready = json!({"ok":true,"name":name,"instance":pen.instance,"kind":kind});
