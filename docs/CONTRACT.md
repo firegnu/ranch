@@ -4,6 +4,58 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
+## 出错停下的一轮（R63）
+
+`corral status NAME` 和 `corral wait NAME` 的状态对象（含超时）增加只读字段 `failure`。正常结束、被打断、还在工作、没有可靠的失败信号或程序不认识时为 `null`。认出整轮出错停下时，示例如下。
+
+```json
+{"state":"idle","last_event":"StopFailure","interrupted":false,"failure":{"category":"limit","message":"You've hit your usage limit.","truncated":false,"at":1798266719.4}}
+```
+
+- `at` 是结束事件的 Unix 秒数。下一次 `UserPromptSubmit` 或切换主会话清空原因。仅关闭空闲时的对话框不会清掉它。
+- `wait` 照常等状态稳定，出错停下返回 `result:"idle"`、退出码 0。`send --after` 照常送提醒。暂停、打断和超时规则不变。
+- `corral reply NAME` 仅在最近一轮出错时附上同一个 `failure`。原来的 `text` 和 `at` 保留，可能来自上一轮。没有可读回复时仍报 `no_reply`、退出码 1，也会附上原因。不能凭旧回复里的 DONE 判断这一轮完成。
+- `corral history` 的段仍只记状态、时间和事件名，不给原因。Codex、pi、omp 被识别为出错停下时，进入 `idle` 的事件为 `StopFailure`。
+
+**类别和说明**
+
+优先采用来源明确给出的类别或 HTTP 状态码，只有文字或错误名不认识时按报错文字归类。只在确认失败后才分类，单凭文字、工具出错、断流重试或静默不会结束一轮。
+
+| `category` | 含义 | HTTP 状态码 | 典型文字 |
+| --- | --- | --- | --- |
+| `limit` | 限额、限速、欠费 | 402、429 | usage limit、too many requests、额度不足 |
+| `auth` | 登录、凭证或权限问题 | 401、403 | unauthorized、permission denied |
+| `network` | 连不上、断开、超时 | 408、504 | connection refused、stream disconnected、timeout |
+| `server` | 服务端出错或过载 | 其余 5xx | server error、overloaded |
+| `request` | 请求被拒、上下文过长、找不到模型、违反规定 | 其余 4xx | bad request、prompt is too long、model not found |
+| `unknown` | 确认已失败，原因不明 | — | 没有说明或无法归类 |
+
+`message` 只取报错第一行，没有文字给 `null`。去掉 HTTP(S) 网址从 `?` 开始的查询串，把 `sk-…`、`Bearer …` 和连续至少 32 个字母、数字或常见令牌字符的串换成 `[已隐去]`。处理后保留前 200 个 Unicode 字符，首行超过这个长度才标 `truncated:true`，其余为 `false`。这些规则无法识别所有敏感内容，显示和转发时仍要当作可能含私人信息的文字。
+
+**各家的依据和限制**
+
+| 程序 | 什么时候算出错停下 | 原因从哪里来 |
+| --- | --- | --- |
+| Claude Code | `StopFailure` 钩子 | `error` 中的 `rate_limit`、`billing_error` 归 limit，`authentication_failed`、`permission_denied`、`cloud_credential_error` 归 auth，`server_error`、`overloaded` 归 server，`invalid_request`、`model_not_found`、`max_output_tokens` 归 request。说明取 `last_assistant_message`，旧钩子只有文字。 |
+| Codex | 0.180.0 出错时不跑 `Stop` 钩子。从本次输入后的 `event_msg / task_complete` 认出 `error` 对象，用记录时间 | `error.codex_error_info` 的 `usage_limit_exceeded`、`rate_limit_exceeded`、预算或消费限额归 limit，`unauthorized` 归 auth，`internal_server_error`、`server_overloaded` 归 server，`bad_request`、`context_window_exceeded`、`model_not_found`、明确的策略拒绝归 request。连接或流错误优先按 `http_status_code` 分，无状态码归 network。`other` 按 `error.message` 分。 |
+| pi | 等 `agent_settled`，最后一条 assistant 的 `message_end` 带 `stopReason:"error"`。`aborted:true` 优先算打断 | 取 `errorMessage`。重试过程中的错误消息不结束这一轮，后续 assistant 会替换判断。 |
+| omp | `agent_end` 没有 `willContinue:true`，最后一条 assistant 的 `stopReason:"error"`。打断仍按 R25 | 先看 `errorStatus`、`errorId` 中的 HTTP 状态码或明确标志。UsageLimit 归 limit，AuthFailed、OAuthExpiry 归 auth，Timeout 归 network，ContentBlocked、ContextOverflow、PayloadRejected 归 request。其余按 `errorMessage` 分。 |
+| amp | 插件收到 `agent.end` 的 `status:"error"`，照旧写 `StopFailure` | 接口没有原因，给 unknown 和 `message:null`。 |
+| agy | `Stop` 的 `terminationReason:"ERROR"` | 按钩子的 `error` 文字分。没有结束钩子时无法识别。 |
+| Kimi | 主会话 wire 的 `turn.ended` 为 `failed` 或 `blocked`。仅收到 `StopFailure` 钩子不结束主轮 | 钩子的 `error_type` 和 `error_message`。按错误名（如 RateLimitError、AuthenticationError、APIConnectionError）或文字分。轮号明确且不符时不用，缺少轮号时不能完全区分同会话的子任务。钩子未到时先给 unknown。 |
+| canter | `turn.completed` 为 `failed` 后等 `session.status idle`，续跑只看最后一轮。`session.status error` 也沿用 `StopFailure` | 按 `turn.error.message` 分。只有笼统说明或没有本轮错误详情时归 unknown。 |
+
+Codex 只在本轮尚无明确结束时读钩子记录的路径。非阻塞打开普通文件，检查末尾最多 64 KiB，遇到后续新轮次、正常结束、打断或不完整的尾行就不沿用旧错误。候选记录的 UTC 毫秒时间必须严格晚于最近输入，再从同一文件开头最多 1 MiB 读首行 `session_meta` 核对主会话。路径缺失、读不到、格式或时间不符合时保留原状态，下次查询再看。无人查询就开始下一轮，或旧版重建了缓存，历史可能缺少前一轮从会话记录推断的空闲段。
+
+omp 19.8.14 决定自动重试时会给扩展发 `willContinue:true`，这种事件不结算。仍保留原来的 0.25 秒延迟，对符合原有可重试文字的错误等 2.5 秒，期间新的 `agent_start` 取消待定结束。若其他版本未给续跑标记且延迟过后才重新开始，现有采集器无法区分，可能提前报结束。
+
+**兼容和部署**
+
+- `events` 仍是 v1/v2，只加可选信息。新增的错误说明在写入事件和缓存前已处理，Claude 的失败事件中原有的 `last_assistant_message` 也只留处理后的内容。不会改写旧文件。pi、omp 采集器仍原样记消息。内部 `cursor` 从 11 升到 12，新旧版轮换时各自重放事件。
+- 查询命令、`wait` 和提醒进程要用新版。已在跑的 Codex 不用重开，沿用 R24 起钩子记录的会话路径。pi、omp、amp 也不用重开，采集器和插件不用换。旧版已启动的等待或提醒仍按旧规则判断。
+- 要拿到新钩子提供的原因，Claude Code 需把对应 `CORRAL_HOME` 的共用 `.runtime/helper` 切到新版，切好不用重开。只切 CLI 不会更新可用的旧 helper。agy、Kimi 如果启动时的 `CORRAL_HELPER` 指向共用链接，随链接更新，否则要重开。canter 的翻译在 pen 中，要重开或用新版 `corral upgrade`。旧钩子和旧 pen 没有提供的原因无法补回。
+- 对 paddock 是兼容新增，现有调用不用改。要显示原因可在自己的任务里读 `failure`，旧版缺字段按 `null` 处理。
+
 ## `corral start` 修复断掉的共用 helper（R62）
 
 启动时，若当前 `CORRAL_HOME` 的 `.runtime/helper` 链接还在，指向的程序却已不存在或不可执行，`start` 会原子换成正在运行的这份 `corral`。agent 照常启动，成功结果的 `warnings` 数组多一条提示，写明原目标、原因和新目标。已在跑且使用这个链接的 agent 不用重开，后续钩子就能继续记事件。
@@ -44,7 +96,7 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 - Claude Code 按 Esc 打断没有钩子，期间有人查 `status` 才能从会话记录认出。没人查时，`working` 可能持续到下一个事件。Kimi 从会话记录推断的状态也只在查时更新，使用记录中的时间。
 - canter 和服务端断开时，`status` 报 `unknown`，历史保留断开前的状态。
 - 刚启动那一段有两种情况和 `status` 对不上。Kimi 打开后还没提问，`status` 是 `idle`，历史是 `starting`，到第一次提问为止；带 `--prompt` 启动、提示词还没被接收时，`status` 是 `starting`，历史已经是 `idle`。
-- Codex、pi、omp 出错停下也报 `Stop`。暂停和恢复没有时间记录，暂停期间沿用暂停前的状态。
+- Codex、pi、omp 的出错结束按 R63 识别，历史只给 `StopFailure` 事件名。暂停和恢复没有时间记录，暂停期间沿用暂停前的状态。
 
 **存档和兼容。** 运行中的状态段随增量读取位置保存在 `cursor`，版本从 10 升至 11。新旧 CLI 遇到对方的缓存会从 `events` 重算。重算补不回来自会话记录的旧状态：Claude Code 以前的打断段、Kimi 以前每轮之间的空闲段会丢，那段时间算作 `working`。部署新版时已经在跑的 agent 就是这样，24 小时后自然消失。部署前已经在跑的 agent 可以回算，部署前就停掉且已清理的没有记录。新版 `ls` 和同名重开在清理前原子写入 `$CORRAL_HOME/.history/<instance>.json`（0600），只存上面一条运行记录的字段。查询结果和存档都不含提问、命令、提示词、回复和标题。存新记录和查历史时删除已结束超过 24 小时的存档。
 
@@ -215,7 +267,7 @@ ranch dispatch reset <名字> [--if-version <版本>]
 - `corral reply NAME` 在这一轮返回 `ok: false, error: "no_reply", interrupted: true`（退出码 1），不给出上一轮的回复。下一轮开始后恢复原有回复读取规则。
 - `send --after NAME` 不因这次中断结束等待，原提醒继续等下一轮正常结束；原有 `--timeout` 截止时间不延长，到期仍照旧送。收到提醒仍要查状态和回复，不能当成做完。
 - 识别范围：Codex、amp 的 Interrupt 和 pi 的 `agent_settled.aborted` 已通过真人打断、真人继续后的完整实测。amp 的中断快捷键是连续两次 Esc。agy 保留 USER_CANCELED → Interrupt 映射，收到时适用上述行为，但本次 Esc 实测没有结束钩子，仍报 working、reply 仍可能返回旧回复；用户同意本轮保留此限制。
-- omp（R25）：`agent_end.willContinue` 不为 `true` 时，只看 `messages` 中最后一条 assistant 消息；同时满足 `stopReason: "aborted"`、`errorMessage: "Interrupted by user"`、整数 `errorId` 含 UserInterrupt 位（67108864）才转成 `Interrupt`，适用本节全部规则。`message_end` 的标记本身不结束这一轮；Esc 只取消命令后模型继续正常结束仍为 `Stop`，`"Request was aborted"` 等其他中止、出错、`willContinue` 路径照旧，原 0.25 秒结束延迟和可重试错误的 2.5 秒延迟不变。采集器已原样记录消息，不用更换采集器或重开 omp。调用方和提醒进程须用新版；内部 cursor 缓存 7 → 8，重放旧 reader 已误判为 Stop 的原始事件，新旧 reader 交替读取时各自重建，事件格式仍为 v1/v2。R25 不增加公开字段或状态值，paddock 不用动；旧版调用方和旧提醒仍有原来的误判。
+- omp（R25）：`agent_end.willContinue` 不为 `true` 时，只看 `messages` 中最后一条 assistant 消息；同时满足 `stopReason: "aborted"`、`errorMessage: "Interrupted by user"`、整数 `errorId` 含 UserInterrupt 位（67108864）才转成 `Interrupt`，适用本节全部规则。`message_end` 的标记本身不结束这一轮；Esc 只取消命令后模型继续正常结束仍为 `Stop`，`"Request was aborted"` 等其他中止和 `willContinue` 路径照旧。出错停下按 R63 处理，原 0.25 秒结束延迟和可重试错误的 2.5 秒延迟不变。采集器已原样记录消息，不用更换采集器或重开 omp。调用方和提醒进程须用新版；内部 cursor 缓存 7 → 8，重放旧 reader 已误判为 Stop 的原始事件，新旧 reader 交替读取时各自重建，事件格式仍为 v1/v2。R25 不增加公开字段或状态值，paddock 不用动；旧版调用方和旧提醒仍有原来的误判。
 - Claude Code（R24）：新版钩子记录 `transcript_path`。新版命令行对仍未收到明确结束事件的一轮，在状态为 `working` 或被空闲通知变为 `idle` 时，只读该主会话对话记录末尾最多 64 KiB。最近的用户记录须为明确的 `[Request interrupted by user]` 或 `[Request interrupted by user for tool use]`，且其 UTC 毫秒时间戳严格晚于最近一次 `UserPromptSubmit`；显式 `isSidechain: true`、其他会话、后面已有新的用户或 assistant 记录时不认旧标记。识别后按 `Interrupt` 处理并保留到后续输入或结束事件，状态为 `idle`、`interrupted: true`，适用本节的 wait、reply、提醒规则，send 可送入新话。已确认打断后若同轮工具钩子将状态拉回 working，会重新核对标记并恢复 interrupted idle；稳定的已识别 idle 不重复读取，正常 Stop 或 StopFailure 后仍不重新识别。wait 和提醒沿用原轮询，不等待空闲通知或静默超时。新输入钩子已到、对话记录尚未写入时，时间比较排除旧标记。路径缺失、文件读不到、末尾没有完整标记、格式不认识时退回原有行为，不猜打断；使用非阻塞打开并检查实际 FD 为普通文件，FIFO 及指向 FIFO 的链接不阻塞查询。`interrupted: false` 不能保证没有被打断。
 - 对 paddock：兼容新增字段和 wait 结果值；现有状态显示不用动，reply 报错时不显示旧预览即可。要显示「被打断」或区分 wait 的新结果值，在 paddock 自己的任务里接；本任务不改 paddock。
 - 事件格式仍为 v1/v2，旧版可忽略新增字段。内部 cursor 缓存由 4 升到 5，新旧 reader 交替读取时各自重放事件，不沿用对方的缓存判断；这是可重建缓存，不迁移或删除原事件。旧版命令行和已启动的旧版提醒进程仍不识别中断，不能保证本节行为，使用前需让调用方和提醒进程使用新版。pi 的新采集器补记 `agent_settled.aborted`；已经运行的旧采集器不会因此获得该字段，需重开 pi 才能识别这类打断。

@@ -83,3 +83,11 @@
 ## 做完
 
 在本文件末尾追加「## 完成记录」（在你的分支里提交）：做了什么、验证了什么、拿主意的地方、没做的事、踩过的坑，各几句话。踩过的坑指试了不行、换了办法的，工具或环境的行为和预想不一样的；没有就写「没有」，不要凑。回复里只写这几样，加上有没有要主控决定的事。命令都在前台跑完，全部做完后，回复最后一行写 DONE。
+
+## 完成记录
+
+- 做了什么：八家沿用 `idle` 和 `StopFailure`，`status`、`wait` 给 `failure`，`reply` 仅出错时附上它，保留原回复和退出码。新输入、切换主会话清空原因。Codex 从会话记录补认，pi、omp 等整轮结束再判，历史只记事件名。新增说明落盘前脱敏、只留首行最多 200 字。事件仍为 v1/v2，cursor 11 → 12，更新了对应快照、CONTRACT、DESIGN 和 AGENT_USAGE。对 paddock 是兼容新增，现有调用不用改。
+- 验证：先跑八家的针对测试，旧实现分别缺原因、Codex 仍 working、pi 和 omp 仍报 Stop。修改后全部通过，覆盖正常结束、打断、新输入和换会话、重试、半行、跨会话、脱敏截短、旧缓存重放、历史、Codex 的 wait 和 send --after 实际送达合成接收端。另用隔离 HOME、CORRAL_HOME、假 key、限制外连的沙箱和本机假服务器，真跑 Claude Code 2.1.358、Codex 0.180.0 交互版。401 后均报 idle / StopFailure / auth，wait 返回 idle，首轮 reply 报 no_reply 并附原因，events 和 cursor 无假密钥原文。实测实例都已停掉。前台跑完 `cargo test --all-targets --no-fail-fast`（602 通过、0 失败、原有 20 忽略）、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check` 和 `git diff --check`，均通过。
+- 拿主意的地方：没有需要主控决定的事。Codex 的 task_complete 只有轮号，候选记录在末尾 64 KiB 内找到后，再用同一文件的首行 session_meta 核对主会话。omp 19.8.14 决定重试时会发 willContinue，保留原结算延迟。Kimi 按主 wire 确认失败，钩子只供原因。旧 omp 缺续跑标记且延迟过长、Kimi 钩子缺轮号时的限制写在 CONTRACT。
+- 没做的事：未做 R64、未改前端、pony 或技能，未部署、合并或推送。除 Claude Code 和 Codex 外六家只做合成测试。部署时 Claude Code 要换共用 helper，agy、Kimi 取决于启动时的 helper 路径，canter 要新版 pen。Codex、pi、omp、amp 不用重开。
+- 踩过的坑：最初 Codex 没收到本机 401，给回环地址设 NO_PROXY 且让假服务器读完请求体再回包后，才稳定拿到结构化状态码。Claude Code 遇到 401 也会自动重试，实测限制重试后才收到最终 StopFailure。

@@ -1182,6 +1182,33 @@ fn steer_working_canter_never_retries_an_unknown_receipt_and_keeps_pen_responsiv
 }
 
 #[test]
+fn canter_failure_waits_for_idle_and_preserves_the_error_message() {
+    let lab = Lab::new();
+    let server = FakeServer::new(&lab, "server.sock");
+    lab.working(&server);
+    server.emit(
+        "s1",
+        "turn.completed",
+        json!({"turn":{"status":"failed","error":{"message":"Model call failed\nprivate"}}}),
+    );
+    assert!(lab.status()["failure"].is_null());
+    server.emit("s1", "session.status", json!({"status":"idle"}));
+    let st = lab.wait_state("idle");
+    assert_eq!(st["last_event"], "StopFailure");
+    assert_eq!(st["failure"]["category"], "unknown");
+    assert_eq!(st["failure"]["message"], "Model call failed");
+    assert!(
+        !lab.records()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("private")
+    );
+    server.close_all();
+    lab.json(&["stop", NAME]);
+}
+
+#[test]
 fn late_session_file_streams_turns_dialogs_and_interruption_through_public_commands() {
     let lab = Lab::new();
     let server = FakeServer::new(&lab, "server.sock");

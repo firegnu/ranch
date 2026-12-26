@@ -12,9 +12,12 @@ use std::{
 struct Lab(tempfile::TempDir);
 impl Lab {
     fn new() -> Self {
+        Self::with_kind("claude")
+    }
+    fn with_kind(kind: &str) -> Self {
         let lab = Self(tempfile::tempdir_in("/tmp").unwrap());
         common::copy_exe(env!("CARGO_BIN_EXE_corral"), lab.0.path().join("corral"));
-        let agent = lab.0.path().join("claude");
+        let agent = lab.0.path().join(kind);
         fs::write(&agent, "#!/bin/sh\nexec /bin/cat\n").unwrap();
         fs::set_permissions(&agent, fs::Permissions::from_mode(0o700)).unwrap();
         lab.json(&[
@@ -149,6 +152,221 @@ impl Lab {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+#[test]
+fn claude_failure_is_redacted_before_storage_and_cleared_on_input() {
+    let lab = Lab::new();
+    lab.event("UserPromptSubmit", json!({"prompt":"second"}));
+    lab.hook("StopFailure", json!({"session_id":"main","error":"billing_error",
+        "last_assistant_message":format!("sk-testToken Bearer abc.def-12 https://api.test/a?key=private 0123456789abcdef0123456789abcdef {}\nprivate second line", "错".repeat(250))}));
+    let st = lab.json(&["status", "test/work"]);
+    let prefix = "[已隐去] [已隐去] https://api.test/a [已隐去] ";
+    let message = format!("{prefix}{}", "错".repeat(200 - prefix.chars().count()));
+    assert_eq!(
+        st["failure"],
+        json!({"at":st["last_event_at"],"category":"limit","message":message,"truncated":true})
+    );
+    let reply = lab.json(&["reply", "test/work"]);
+    assert_eq!(reply["text"], "previous reply");
+    assert_eq!(reply["failure"], st["failure"]);
+    for file in ["events", "cursor"] {
+        let data = fs::read_to_string(lab.0.path().join("pens/test/work").join(file)).unwrap();
+        for secret in [
+            "testToken",
+            "abc.def",
+            "private second",
+            "?key=",
+            "0123456789abcdef",
+        ] {
+            assert!(!data.contains(secret), "{file}: {secret}");
+        }
+    }
+    lab.event("UserPromptSubmit", json!({"prompt":"third"}));
+    assert_eq!(
+        lab.json(&["status", "test/work"]).get("failure"),
+        Some(&Value::Null)
+    );
+    lab.event("Stop", json!({"last_assistant_message":"ok"}));
+    assert!(lab.json(&["reply", "test/work"]).get("failure").is_none());
+    lab.hook("StopFailure", json!({"session_id":"main","error":"authentication_failed","last_assistant_message":"invalid key\nmore"}));
+    assert_eq!(
+        lab.json(&["status", "test/work"])["failure"]["message"],
+        "invalid key"
+    );
+    lab.event(
+        "SessionStart",
+        json!({"session_id":"next","cwd":"/tmp","has_transcript":true}),
+    );
+    assert!(lab.json(&["status", "test/work"])["failure"].is_null());
+    for (error, category) in [
+        ("overloaded", "server"),
+        ("cloud_credential_error", "auth"),
+        ("rate_limit", "limit"),
+        ("invalid_request", "request"),
+    ] {
+        lab.hook("StopFailure", json!({"session_id":"next","error":error}));
+        let st = lab.json(&["status", "test/work"]);
+        assert_eq!(st["failure"]["category"], category, "{error}");
+        assert!(st["failure"]["message"].is_null());
+    }
+}
+
+#[test]
+fn codex_failure_ends_wait_and_delivers_the_reminder_only_for_this_turn() {
+    let lab = Lab::with_kind("codex");
+    lab.transcript_turn();
+    let path = lab.0.path().join("transcript.jsonl");
+    let header = json!({"type":"session_meta","payload":{"id":"main","session_id":"main"}});
+    let end = json!({"timestamp":"2024-01-01T00:00:01.123Z","type":"event_msg",
+        "payload":{"type":"task_complete","turn_id":"turn","error":{"message":"refused sk-fake123",
+        "codex_error_info":{"http_connection_failed":{"http_status_code":401}}}}});
+    for text in [
+        format!("{header}\n{end}"),
+        format!("{header}\n{end}\n{{\"type\":"),
+        format!("{header}\n{end}\n").replace("main", "other"),
+        format!("{header}\n{end}\n").replace("01.123Z", "00.000Z"),
+        format!("{header}\n{end}\n").replace("task_complete", "error"),
+        format!("{header}\n{end}\n").replace("\"error\":", "\"no_error\":"),
+    ] {
+        fs::write(&path, text).unwrap();
+        assert_eq!(lab.json(&["status", "test/work"])["state"], "working");
+    }
+    let id = lab.reminder("15");
+    fs::write(&path, format!("{header}\n{}\n{end}\n", "x".repeat(100_000))).unwrap();
+    let st = lab.json(&["status", "test/work"]);
+    assert_eq!(st["state"], "idle");
+    assert_eq!(st["last_event"], "StopFailure");
+    assert_eq!(
+        st["failure"],
+        json!({"category":"auth","message":"refused [已隐去]","truncated":false,"at":1704067201.123})
+    );
+    let wait = lab.json(&["wait", "test/work", "--timeout", "3"]);
+    assert_eq!(wait["result"], "idle");
+    assert_eq!(wait["failure"], st["failure"]);
+    assert_eq!(lab.delivered(&id)["wait_result"]["result"], "idle");
+    let history = lab.json(&["history"]);
+    assert!(history.to_string().contains("StopFailure"));
+    assert!(!history.to_string().contains("refused"));
+    lab.event("UserPromptSubmit", json!({"prompt":"again"}));
+    let next = lab.json(&["status", "test/work"]);
+    assert_eq!(next["state"], "working");
+    assert!(next["failure"].is_null());
+    lab.event("Interrupt", json!({}));
+    assert!(lab.json(&["status", "test/work"])["failure"].is_null());
+}
+
+#[test]
+fn codex_failure_is_visible_to_history_before_status_and_cached_without_secrets() {
+    let lab = Lab::with_kind("codex");
+    lab.transcript_turn();
+    let path = lab.0.path().join("transcript.jsonl");
+    let header = json!({"type":"session_meta","payload":{"id":"main"}});
+    for (code, text, category) in [
+        (
+            json!("usage_limit_exceeded"),
+            "failed sk-testSecret",
+            "limit",
+        ),
+        (json!("internal_server_error"), "failed", "server"),
+        (json!("rate_limit_exceeded"), "failed", "limit"),
+        (
+            json!({"http_connection_failed":{"http_status_code":null}}),
+            "failed",
+            "network",
+        ),
+        (
+            json!({"response_stream_disconnected":{"http_status_code":503}}),
+            "failed",
+            "server",
+        ),
+        (
+            json!("other"),
+            "stream disconnected before completion: error sending request",
+            "network",
+        ),
+    ] {
+        let end = json!({"timestamp":"2024-01-01T00:00:02.000Z","type":"event_msg","payload":{
+            "type":"task_complete","error":{"codex_error_info":code,"message":text}}});
+        fs::write(&path, format!("{header}\n{end}\n")).unwrap();
+        let history = lab.json(&["history"]);
+        let run = history["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == "test/work")
+            .unwrap();
+        let last = run["segments"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["event"], "StopFailure");
+        assert!(last.get("failure").is_none());
+        let cursor = fs::read_to_string(lab.0.path().join("pens/test/work/cursor")).unwrap();
+        assert!(!cursor.contains("testSecret"));
+        assert_eq!(
+            lab.json(&["status", "test/work"])["failure"]["category"],
+            category
+        );
+        fs::remove_file(&path).unwrap();
+        lab.transcript_turn();
+    }
+}
+
+#[test]
+fn pi_failure_waits_for_settlement_and_the_last_assistant() {
+    let lab = Lab::with_kind("pi");
+    let message = json!({"message":{"role":"assistant","stopReason":"error","errorMessage":"Connection timed out","content":[]}});
+    for finish in ["StopFailure", "Interrupt", "Stop"] {
+        lab.pi_event("before_agent_start", json!({"prompt":"try"}), true);
+        lab.pi_event("message_end", message.clone(), false);
+        let st = lab.json(&["status", "test/work"]);
+        assert_eq!(st["state"], "working");
+        assert!(st["failure"].is_null());
+        if finish == "Stop" {
+            lab.pi_event("message_end",json!({"message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ok"}]}}),false);
+        }
+        lab.pi_event(
+            "agent_settled",
+            json!({"aborted":finish=="Interrupt"}),
+            true,
+        );
+        let st = lab.json(&["status", "test/work"]);
+        assert_eq!(st["last_event"], finish);
+        if finish == "StopFailure" {
+            assert_eq!(st["failure"]["category"], "network");
+            assert_eq!(st["failure"]["message"], "Connection timed out");
+        } else {
+            assert!(st["failure"].is_null());
+        }
+    }
+}
+
+#[test]
+fn omp_failure_excludes_automatic_continuation_and_replays_old_cursors() {
+    let lab = Lab::with_kind("omp");
+    let messages =
+        json!([{"role":"assistant","stopReason":"error","errorMessage":"503 Service Unavailable"}]);
+    lab.omp_event("before_agent_start", json!({"prompt":"retry"}));
+    lab.omp_event(
+        "agent_end",
+        json!({"messages":messages,"willContinue":true}),
+    );
+    std::thread::sleep(Duration::from_millis(2600));
+    let st = lab.json(&["status", "test/work"]);
+    assert_eq!(st["state"], "working");
+    assert!(st["failure"].is_null());
+    lab.omp_event("agent_end", json!({"messages":messages}));
+    let wait = lab.json(&["wait", "test/work", "--timeout", "6"]);
+    assert_eq!(wait["last_event"], "StopFailure");
+    assert_eq!(wait["failure"]["category"], "server");
+    let path = lab.0.path().join("pens/test/work/cursor");
+    let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    old["cursor"] = json!(11);
+    old["last_event"] = json!("Stop");
+    old["failure"] = Value::Null;
+    fs::write(path, old.to_string()).unwrap();
+    assert_eq!(
+        lab.json(&["status", "test/work"])["failure"],
+        wait["failure"]
+    );
 }
 
 #[test]

@@ -33,6 +33,7 @@ mod codex;
 mod kimi;
 mod omp;
 mod pi;
+mod transcript;
 
 /// Registration order is the order `integration status` lists agents in.
 static ADAPTERS: &[&dyn Adapter] = &[
@@ -132,6 +133,10 @@ pub(crate) trait Adapter: Sync {
     }
     /// An explicit interruption in the current turn's transcript, when hooks cannot report it.
     fn transcript_interrupt(&self, _snapshot: &Value) -> Option<f64> {
+        None
+    }
+    /// A terminal error for which no stop hook runs. History also needs this transition.
+    fn transcript_failure(&self, _snapshot: &Value) -> Option<Value> {
         None
     }
     /// Authoritative lifecycle evidence from the main transcript for agents with ambiguous hooks.

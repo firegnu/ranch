@@ -47,6 +47,13 @@ pub fn run(event: &str) {
             record["background_running"] =
                 json!(tasks.iter().filter(|t| t["status"] == "running").count());
         }
+        if event == "StopFailure" {
+            let failure = crate::failure::detail(&body["error"], &body["last_assistant_message"]);
+            if record.get("last_assistant_message").is_some() {
+                record["last_assistant_message"] = failure["message"].clone();
+            }
+            record["failure"] = failure;
+        }
         if event == "PermissionRequest"
             && body["tool_name"] == "AskUserQuestion"
             && let Some(questions) = questions(&body["tool_input"]["questions"])

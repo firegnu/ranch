@@ -99,7 +99,7 @@ fn segments_since_replay_and_archive_only_the_public_fields() {
     assert_eq!(all["agents"], json!([expected]));
     assert!(!all.to_string().contains("private-"));
     let mut old = read(dir.join("cursor"));
-    assert_eq!(old["cursor"], 11);
+    assert_eq!(old["cursor"], 12);
     old["cursor"] = json!(10);
     old["segments"] = json!([[null, "starting", null]]);
     fs::write(dir.join("cursor"), old.to_string()).unwrap();
@@ -107,7 +107,7 @@ fn segments_since_replay_and_archive_only_the_public_fields() {
         lab.json(&["history", "--since", "0"])["agents"],
         all["agents"]
     );
-    assert_eq!(read(dir.join("cursor"))["cursor"], 11);
+    assert_eq!(read(dir.join("cursor"))["cursor"], 12);
     let since = |at: f64| lab.json(&["history", "--since", &at.to_string()])["agents"].clone();
     for (at, first) in [(t + 3.5, 2), (t + 4.0, 3)] {
         assert_eq!(

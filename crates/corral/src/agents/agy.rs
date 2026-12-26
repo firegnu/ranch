@@ -83,6 +83,9 @@ impl Adapter for Agy {
             },
             "Stop" => match input["terminationReason"].as_str() {
                 Some("USER_CANCELED") => json!({"ev":"Interrupt"}),
+                Some("ERROR") if input["error"].is_string() => {
+                    json!({"ev":"StopFailure","failure":crate::failure::detail(&Value::Null,&input["error"])})
+                }
                 Some("ERROR") => json!({"ev":"StopFailure"}),
                 _ => json!({"ev":"Stop","last_assistant_message":turn(input).1}),
             },
