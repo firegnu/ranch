@@ -4,6 +4,12 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
+## `corral start` 修复断掉的共用 helper（R62）
+
+启动时，若当前 `CORRAL_HOME` 的 `.runtime/helper` 链接还在，指向的程序却已不存在或不可执行，`start` 会原子换成正在运行的这份 `corral`。agent 照常启动，成功结果的 `warnings` 数组多一条提示，写明原目标、原因和新目标。已在跑且使用这个链接的 agent 不用重开，后续钩子就能继续记事件。
+
+链接指向可执行的旧版时保留原样。没有链接时照旧创建。这两种情况都不加提示。`corral upgrade` 行为不变。沿用已有的 `warnings` 字符串数组，paddock 不用动。
+
 ## `corral history [--since <Unix 秒>]`（R61）
 
 只读查询，一次给出最近 24 小时内运行过的 agent 和各自的状态段，包括已停止或自行退出的。成功退出码 0，标准输出一行 JSON。下例为便于阅读换了行。
@@ -214,7 +220,7 @@ ranch dispatch reset <名字> [--if-version <版本>]
 - 对 paddock：兼容新增字段和 wait 结果值；现有状态显示不用动，reply 报错时不显示旧预览即可。要显示「被打断」或区分 wait 的新结果值，在 paddock 自己的任务里接；本任务不改 paddock。
 - 事件格式仍为 v1/v2，旧版可忽略新增字段。内部 cursor 缓存由 4 升到 5，新旧 reader 交替读取时各自重放事件，不沿用对方的缓存判断；这是可重建缓存，不迁移或删除原事件。旧版命令行和已启动的旧版提醒进程仍不识别中断，不能保证本节行为，使用前需让调用方和提醒进程使用新版。pi 的新采集器补记 `agent_settled.aborted`；已经运行的旧采集器不会因此获得该字段，需重开 pi 才能识别这类打断。
 - R24 的 cursor 缓存升到 7，重放旧缓存以恢复主会话的对话记录路径和本轮是否已有明确结束事件。识别结果可缓存，但持久证据仍是对话记录：同版 reader 过期回写或新旧 reader 交替重建导致缓存判断丢失后，即使已收到 idle_prompt，也能重新识别同一轮。正常 Stop、StopFailure、会话结束会关闭该轮，新输入与切换主会话重新限定证据范围，不重新覆盖正常结束；不新增事件文件写入方。旧版命令行忽略事件新增的 `transcript_path` 字段，重建自己的缓存，仍不会识别 Claude Code 的打断。
-- R24 部署边界：调用方和提醒进程需使用新版，该 CORRAL_HOME 命名空间的 `.runtime/helper` 也必须指向能记录路径的新版程序。Claude 的钩子调用这个共享 helper；新启动在链接已存在时保留其目标，所以只切 CLI 或停止再重开 Claude 并不足够。用新版执行相应 `corral upgrade` 会切换该命名空间的 helper，后续钩子才可记录路径；空 CORRAL_HOME 首次启动会创建指向启动程序的 helper。本轮不改 helper 选择逻辑，不实际部署。R24 不增加公开字段或状态值，paddock 不用动。
+- R24 部署边界：调用方和提醒进程需使用新版，该 CORRAL_HOME 命名空间的 `.runtime/helper` 也必须指向能记录路径的新版程序。Claude 的钩子调用这个共享 helper；新启动在链接目标仍可执行时保留它（断链修复见 R62），所以只切 CLI 或停止再重开 Claude 并不足够。用新版执行相应 `corral upgrade` 会切换该命名空间的 helper，后续钩子才可记录路径；空 CORRAL_HOME 首次启动会创建指向启动程序的 helper。R24 不增加公开字段或状态值，paddock 不用动。
 
 ## Claude Code 提问框与框上打断（R43，R48d 增加 Kimi 题目）
 

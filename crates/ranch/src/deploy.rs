@@ -22,6 +22,7 @@ type Result<T> = std::result::Result<T, String>;
 
 struct Paths {
     bin: PathBuf,
+    helper: PathBuf,
     state: PathBuf,
     versions: PathBuf,
     caller: PathBuf,
@@ -72,6 +73,7 @@ struct Plan {
     paths: Paths,
     bundle: Bundle,
     links: Vec<Link>,
+    repair_helper: Option<String>,
     installs: Vec<Install>,
     before_version: Option<String>,
     rollback: String,
@@ -193,15 +195,22 @@ fn target(paths: &Paths, name: &str) -> Result<Bundle> {
         }
         hashes.insert(name, digest);
     }
+    if !hashes.contains_key("corral") {
+        let mut message = String::from("目标版本没有 corral");
+        if expected.contains_key("bin/corral") {
+            message.push_str("，BUILD.txt 列出的 bin/corral 缺失，版本目录被改过");
+        }
+        if let Ok(Helper::Broken(detail)) = helper_status(&paths.helper) {
+            message.push_str(&format!("。共用 helper {detail}，无法修复"));
+        }
+        return Err(message);
+    }
     for file in expected.keys() {
         if let Some(name) = file.strip_prefix("bin/")
             && !hashes.contains_key(name)
         {
             return Err(format!("BUILD.txt 列出的 {file} 缺失，版本目录被改过"));
         }
-    }
-    if !hashes.contains_key("corral") {
-        return Err("目标版本没有 corral".into());
     }
     let mut has_deploy = false;
     for name in hashes.keys() {
@@ -248,6 +257,37 @@ fn read_link(path: &Path) -> Result<Option<PathBuf>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(error(path, e)),
     }
+}
+
+enum Helper {
+    Missing,
+    Ready(PathBuf),
+    Broken(String),
+}
+
+fn helper_status(path: &Path) -> Result<Helper> {
+    let Some(link) = read_link(path)? else {
+        return Ok(Helper::Missing);
+    };
+    // Check execute permission independently of our ability to read the bytes for comparison.
+    let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    let reason = if unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0 {
+        if fs::metadata(path).map_err(|e| error(path, e))?.is_file() {
+            return Ok(Helper::Ready(link));
+        }
+        "程序不可执行"
+    } else {
+        let e = io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::ENOENT | libc::ENOTDIR) => "程序已不在",
+            Some(libc::EACCES | libc::ELOOP) => "程序不可执行",
+            _ => return Err(error(path, e)),
+        }
+    };
+    Ok(Helper::Broken(format!(
+        "指向 {}，{reason}，在跑的 agent 因此报不了状态",
+        link.display()
+    )))
 }
 
 fn resolved(bin: &Path, link: &Path) -> PathBuf {
@@ -450,6 +490,11 @@ fn plan(name: &str, system: &pony::System) -> Result<Plan> {
     let state = home.join(".local/share/ranch");
     let paths = Paths {
         bin: home.join(".local/bin"),
+        helper: env::var_os("CORRAL_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".corral"))
+            .join(".runtime/helper"),
         versions: state.join("versions"),
         state,
         // Resolve before replacing our own link: macOS current_exe may retain it.
@@ -522,32 +567,30 @@ fn plan(name: &str, system: &pony::System) -> Result<Plan> {
                 p.note.clone()
             }),
     );
-    let helper = env::var_os("CORRAL_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".corral"))
-        .join(".runtime/helper");
-    let detail = match fs::read_link(&helper) {
-        Ok(link) => {
-            let program = helper.parent().unwrap().join(&link);
-            let comparison = if hash(&program).ok().as_ref() == bundle.hashes.get("corral") {
-                "相同"
-            } else {
-                "不同或无法读取"
+    let mut repair_helper = None;
+    match helper_status(&paths.helper) {
+        Ok(Helper::Broken(detail)) => repair_helper = Some(detail),
+        Ok(Helper::Missing) => notes.push("共用 helper 未安装，不新建".into()),
+        Err(e) => notes.push(format!("共用 helper 无法读取：{e}，不动")),
+        Ok(Helper::Ready(link)) => {
+            let comparison = match hash(&paths.helper) {
+                Ok(digest) if digest == bundle.hashes["corral"] => "和这一版的 corral 相同",
+                Ok(_) => "和这一版的 corral 不同",
+                Err(_) => "程序无法读取，无法比较版本",
             };
-            format!("指 {}，和这一版的 corral {comparison}", link.display())
+            notes.push(format!(
+                "共用 helper 指 {}，{comparison}；deploy 不切，要换见 HANDOFF「部署时要记得」",
+                link.display()
+            ));
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => "未安装".into(),
-        Err(e) => format!("无法读取：{e}"),
-    };
-    notes.push(format!(
-        "共用 helper {detail}；deploy 不切，要换见 HANDOFF「部署时要记得」"
-    ));
+    }
     notes.push("在跑的 agent 不动，不 corral upgrade；新开的 agent 用新版".into());
     let installs = installations(&bundle)?;
     Ok(Plan {
         paths,
         bundle,
         links,
+        repair_helper,
         installs,
         before_version: previous,
         rollback,
@@ -649,6 +692,13 @@ fn preview(plan: &Plan, dry: bool, yes: bool, system: &pony::System) -> Result<(
                 link.description
             );
         }
+    }
+    if let Some(detail) = &plan.repair_helper {
+        count += 1;
+        println!(
+            "  {count}. 修复共用 helper（目前{detail}）。将换到这一版的 {}",
+            bundle.dir.join("bin/corral").display()
+        );
     }
     for install in plan.installs.iter().filter(|i| i.changes()) {
         count += 1;
@@ -772,6 +822,28 @@ fn switch_links(plan: &Plan) -> Result<()> {
         .map_err(|e| error(&plan.paths.bin, e))
 }
 
+fn repair_helper(plan: &Plan) -> Result<PathBuf> {
+    let path = &plan.paths.helper;
+    let dir = path.parent().unwrap();
+    // corral start takes the same directory lock before rechecking a broken link.
+    let lock = fs::File::open(dir).map_err(|e| error(dir, e))?;
+    lock.lock().map_err(|e| error(dir, e))?;
+    match helper_status(path)? {
+        Helper::Ready(link) => {
+            println!("  共用 helper 已恢复，保留 {}", link.display());
+            return Ok(link);
+        }
+        Helper::Missing => return Err("共用 helper 链接已消失，不新建，请重跑".into()),
+        Helper::Broken(_) => {}
+    }
+    let target = plan.bundle.dir.join("bin/corral");
+    let temporary = tempfile::tempdir_in(dir).map_err(|e| error(dir, e))?;
+    let staged = temporary.path().join("helper");
+    symlink(&target, &staged).map_err(|e| error(&staged, e))?;
+    fs::rename(&staged, path).map_err(|e| error(path, e))?;
+    Ok(target)
+}
+
 fn recheck(install: &Install) -> Result<Vec<Value>> {
     let mut args = install.args.clone();
     args.push("--dry-run".into());
@@ -823,7 +895,7 @@ fn install(install: &Install) -> Result<()> {
     Ok(())
 }
 
-fn verify(plan: &Plan, system: &pony::System) -> Result<()> {
+fn verify(plan: &Plan, system: &pony::System, helper: Option<&Path>) -> Result<()> {
     for link in &plan.links {
         let expected = link.target.as_ref().or(link.before.as_ref());
         if read_link(&plan.paths.bin.join(link.name))?.as_ref() != expected {
@@ -853,6 +925,15 @@ fn verify(plan: &Plan, system: &pony::System) -> Result<()> {
     }
     if let Some(pony) = &plan.pony {
         pony.verify(system)?;
+    }
+    if let Some(expected) = helper {
+        if !matches!(helper_status(&plan.paths.helper)?, Helper::Ready(link) if link == expected) {
+            return Err("共用 helper 核对失败，链接已变或程序不可执行".into());
+        }
+        println!(
+            "核对：共用 helper 指向 {}，程序可执行。",
+            expected.display()
+        );
     }
     println!("核对：链接均符合计划；支持检查的技能、已装插件都是 same（foreign 保留）。");
     Ok(())
@@ -946,6 +1027,9 @@ fn apply(plan: &Plan, system: &pony::System) -> Result<()> {
     if plan.links.iter().any(Link::changes) {
         steps.push(json!({"step":"links","title":"切链接","result":"not_done"}));
     }
+    if plan.repair_helper.is_some() {
+        steps.push(json!({"step":"helper","title":"修复共用 helper","result":"not_done"}));
+    }
     for install in plan.installs.iter().filter(|i| i.changes()) {
         steps.push(json!({"step":install.id,"title":install.title,"result":"not_done"}));
     }
@@ -956,12 +1040,14 @@ fn apply(plan: &Plan, system: &pony::System) -> Result<()> {
     }
     steps.push(json!({"step":"verify","title":"核对","result":"not_done"}));
     let mut failure = None;
+    let mut helper = None;
     let mut pony_attempted = false;
     for step in &mut steps {
         let id = step["step"].as_str().unwrap();
         let result = match id {
             "links" => switch_links(plan),
-            "verify" => verify(plan, system),
+            "helper" => repair_helper(plan).map(|link| helper = Some(link)),
+            "verify" => verify(plan, system, helper.as_deref()),
             "pony_restart" | "pony_service" => plan
                 .pony
                 .as_ref()

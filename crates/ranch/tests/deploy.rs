@@ -583,6 +583,111 @@ fn pony_restart_timeout_reports_stopped_state_first_and_records_failure() {
 }
 
 #[test]
+fn helper_alone_needs_confirmation_and_is_repaired_on_same_version_deploy() {
+    let home = Home::new();
+    home.package("new");
+    let helper = home.path(".corral/.runtime/helper");
+    let initial = home.run(&["new", "--yes"], 0);
+    assert!(initial.contains("共用 helper 未安装"), "{initial}");
+    assert!(fs::symlink_metadata(&helper).is_err());
+
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    let old = home.version("gone").join("bin/corral");
+    symlink(&old, &helper).unwrap();
+    let before = home.snapshot();
+    let preview = home.run(&["new", "--dry-run"], 0);
+    let (todo, skipped) = preview.split_once("不做的：").unwrap();
+    assert!(todo.contains("1. 修复共用 helper"), "{preview}");
+    assert!(todo.contains(old.to_str().unwrap()), "{preview}");
+    assert!(todo.contains("不在"), "{preview}");
+    assert!(todo.contains("报不了状态"), "{preview}");
+    assert!(todo.contains("new/bin/corral"), "{preview}");
+    assert!(!skipped.contains("没有要做的"), "{preview}");
+    assert_eq!(home.snapshot(), before);
+    assert!(home.run(&["new"], 1).contains("confirmation_required"));
+    assert_eq!(home.snapshot(), before);
+
+    let repaired = home.run(&["new", "--yes"], 0);
+    assert!(repaired.contains("核对：共用 helper 指向"), "{repaired}");
+    assert_eq!(
+        fs::read_link(&helper).unwrap(),
+        fs::canonicalize(home.version("new").join("bin/corral")).unwrap()
+    );
+    let records = home.records();
+    assert_eq!(records[3]["steps"][0]["step"], "helper");
+    assert_eq!(records[3]["steps"][0]["result"], "done");
+    assert_eq!(records[3]["steps"][1]["step"], "verify");
+    assert_eq!(records[3]["steps"][1]["result"], "done");
+    let again = home.run(&["new"], 0);
+    assert!(again.contains("和这一版的 corral 相同"), "{again}");
+    assert!(again.contains("没有要做的"), "{again}");
+}
+
+#[test]
+fn helper_distinguishes_different_unreadable_and_non_executable_targets() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    home.package("new");
+    let helper = home.path(".corral/.runtime/helper");
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    let old = helper.with_file_name("old-corral");
+    fs::copy("/bin/cat", &old).unwrap();
+    symlink("old-corral", &helper).unwrap();
+    let out = home.run(&["new", "--yes"], 0);
+    assert!(out.contains("和这一版的 corral 不同"), "{out}");
+    assert!(!out.contains("不同或无法读取"), "{out}");
+    assert_eq!(fs::read_link(&helper).unwrap(), Path::new("old-corral"));
+
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o100)).unwrap();
+    let out = home.run(&["new"], 0);
+    assert!(out.contains("无法读取"), "{out}");
+    assert!(!out.contains("和这一版的 corral 不同"), "{out}");
+    assert_eq!(fs::read_link(&helper).unwrap(), Path::new("old-corral"));
+
+    fs::set_permissions(old, fs::Permissions::from_mode(0o600)).unwrap();
+    let out = home.run(&["new", "--yes"], 0);
+    assert!(out.contains("不可执行"), "{out}");
+    assert_eq!(
+        fs::read_link(&helper).unwrap(),
+        fs::canonicalize(home.version("new").join("bin/corral")).unwrap()
+    );
+}
+
+#[test]
+fn helper_already_fixed_when_the_step_runs_is_left_alone() {
+    let home = Home::new();
+    home.package("new");
+    let helper = home.path(".corral/.runtime/helper");
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    // Switching the four program links makes this target executable before the repair step.
+    let public = home.path(".local/bin/corral");
+    symlink(&public, &helper).unwrap();
+    home.run(&["new", "--yes"], 0);
+    assert_eq!(fs::read_link(helper).unwrap(), public);
+    let records = home.records();
+    assert_eq!(records[1]["steps"][1]["step"], "helper");
+    assert_eq!(records[1]["steps"][1]["result"], "done");
+    assert_eq!(records[1]["result"], "done");
+}
+
+#[test]
+fn helper_damage_is_reported_even_when_the_target_has_no_corral() {
+    let home = Home::new();
+    home.package("new");
+    fs::remove_file(home.version("new").join("bin/corral")).unwrap();
+    home.manifest("new");
+    let helper = home.path(".corral/.runtime/helper");
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    symlink("gone-corral", &helper).unwrap();
+    let before = home.snapshot();
+    let out = home.run(&["new", "--yes"], 1);
+    assert!(out.contains("目标版本没有 corral"), "{out}");
+    assert!(out.contains("gone-corral"), "{out}");
+    assert!(out.contains("报不了状态"), "{out}");
+    assert_eq!(home.snapshot(), before);
+}
+
+#[test]
 fn dry_run_prints_plan_without_changing_anything_even_with_yes() {
     let home = Home::new();
     home.package("new");
