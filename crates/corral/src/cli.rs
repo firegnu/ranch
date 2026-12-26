@@ -508,7 +508,7 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
     let op = args.first().map(String::as_str).unwrap_or("");
     if matches!(op, "--help" | "-h") {
         println!(
-            "corral start|send|keys|status|wait|reply|where|ls|read|attach|stop|pause|resume|upgrade|recover|after|guide|install-skills|integration|terminal-colors"
+            "corral start|send|keys|status|wait|reply|where|ls|read|attach|stop|pause|resume|upgrade|recover|after|guide|install-skills|integration|terminal-colors|quota"
         );
         println!("corral history [--since UNIX_SECONDS]");
         return Ok(None);
@@ -533,7 +533,7 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
         "stop" => Some("NAME [--timeout SECONDS]"),
         "after" => Some("NAME [--request-id ID]"),
         "upgrade" | "recover" => Some("[--all|NAME] [--exe PATH]"),
-        "ls" | "guide" => Some(""),
+        "ls" | "guide" | "quota" => Some(""),
         "history" => Some("[--since UNIX_SECONDS]"),
         "install-skills" => Some(
             "[--target all|claude|codex|gemini] [--project DIR] [--remove] [--dry-run] [--yes]",
@@ -560,6 +560,12 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
     }
     if op != "guide" && std::env::var_os("CODEX_SANDBOX").is_some() {
         return Err(Error::new(6, "sandbox", "running inside a Codex sandbox"));
+    }
+    if op == "quota" {
+        if args.len() != 1 {
+            return Err(usage("quota takes no arguments"));
+        }
+        return Ok(Some(agents::quota::query()));
     }
     if op == "terminal-colors" {
         let p = Args::parse(&args[1..], &["--clear"], &["--fg", "--bg"])?;

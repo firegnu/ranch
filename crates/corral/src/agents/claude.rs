@@ -3,6 +3,87 @@
 use super::{Adapter, Launch};
 use crate::Result;
 use serde_json::{Value, json};
+use std::{path::PathBuf, process::Command};
+
+// A linked worktree and its main checkout share the latter's local settings.
+// Outside a repo Claude starts at cwd. An unresolved Git marker is ambiguous.
+fn project_root(launch: &Launch) -> Option<PathBuf> {
+    let cwd = launch.cwd.canonicalize().ok()?;
+    for dir in cwd.ancestors() {
+        if !dir.join(".git").try_exists().ok()? {
+            continue;
+        }
+        let out = Command::new("git")
+            .env_clear()
+            .env("HOME", launch.env.get("HOME")?)
+            .env("PATH", launch.env.get("PATH")?)
+            .current_dir(&cwd)
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .output()
+            .ok()?;
+        let mut git = PathBuf::from(std::str::from_utf8(&out.stdout).ok()?.strip_suffix('\n')?);
+        if !out.status.success() || !git.is_absolute() || git.file_name()? != ".git" {
+            return None;
+        }
+        git.pop();
+        // Claude does not inherit local settings from a repo rooted at HOME.
+        if git != cwd && git == PathBuf::from(launch.env.get("HOME")?).canonicalize().ok()? {
+            break;
+        }
+        return Some(git);
+    }
+    Some(launch.cwd.to_owned())
+}
+
+fn status_line(launch: &Launch) -> Option<String> {
+    // Claude 2.1.358 uses only the last --settings. Leave explicit overrides alone.
+    if launch.args.iter().any(|a| {
+        matches!(
+            a.split('=').next(),
+            Some("--settings" | "--setting-sources")
+        )
+    }) {
+        return None;
+    }
+    let project = launch.cwd.join(".claude");
+    let main = project_root(launch)?.join(".claude");
+    let user = match launch
+        .env
+        .get("CLAUDE_CONFIG_DIR")
+        .filter(|s| !s.is_empty())
+    {
+        Some(path) => launch.cwd.join(path),
+        None => launch.cwd.join(launch.env.get("HOME")?).join(".claude"),
+    };
+    let local = (main != project).then(|| main.join("settings.local.json"));
+    for path in local.into_iter().chain([
+        project.join("settings.local.json"),
+        project.join("settings.json"),
+        user.join("settings.json"),
+    ]) {
+        let Some(settings) = super::quota::read_json::<Value>(&path, 0).ok()? else {
+            continue;
+        };
+        let Some(line) = settings.get("statusLine") else {
+            continue;
+        };
+        let original = line["command"].as_str().filter(|s| !s.trim().is_empty())?;
+        let exe = crate::executable().ok()?;
+        let supervisor = shell_words::quote(exe.to_str()?);
+        // A sentinel keeps trailing newlines through command substitution. The helper
+        // runs under a deadline. Redirect the entire background pipeline, including
+        // its writer, so only the user's command holds the status line open.
+        return Some(format!(
+            r#"__corral_input=$(/bin/cat; printf .)
+(printf '%s' "${{__corral_input%.}}" | {supervisor} __quota-run {}) </dev/null >/dev/null 2>&1 &
+printf '%s' "${{__corral_input%.}}" | (
+{original}
+)"#,
+            launch.helper
+        ));
+    }
+    None
+}
 
 pub struct Claude;
 impl Adapter for Claude {
@@ -32,10 +113,11 @@ impl Adapter for Claude {
             }
             hooks[ev] = json!([h]);
         }
-        Ok(vec![
-            "--settings".into(),
-            json!({"hooks":hooks}).to_string(),
-        ])
+        let mut settings = json!({"hooks":hooks});
+        if let Some(command) = status_line(launch) {
+            settings["statusLine"] = json!({"type":"command","command":command});
+        }
+        Ok(vec!["--settings".into(), settings.to_string()])
     }
     /// Measured: exits normally about a second after SIGHUP.
     fn quit_steps(&self) -> Value {

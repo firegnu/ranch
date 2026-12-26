@@ -21,6 +21,7 @@
 - 单独分发 paddock 时，打包带上 ranch 的某个版本（paddock DESIGN §7）。
 - R60：为让 paddock 按实际派活的 agent 分组，`corral start` 把当时确认的调用者名字和 instance 存进新 agent 的 `meta.json`，这样调用者停掉、同名重开或新 agent 原地升级后，`ls` 和 `status` 仍能给出原记录。`started_by` 只供查询，认不出就记 `null`，不拦启动，R18 的继承检查照旧。
 - R61：`corral history` 把最近 24 小时的状态段和已读位置一起原子写入 `cursor`，复用状态机和增量读取，paddock 定期查询不用重放整个事件文件。`ls` 和同名重开会清掉旧目录里的记录，所以在原有锁内、清理前按 instance 单独存下那次运行的公开字段和状态段。
+- R68：`corral quota` 复用 Claude 已有状态行和 Codex 会话记录里的额度，agy 只在有人查询时由它自己的命令在后台刷新缓存，这样 paddock 定期查询不用等网络，corral 也不用读登录凭证。
 
 ## 3. 安装
 

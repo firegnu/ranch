@@ -4,6 +4,42 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
+## `corral quota`（R68）
+
+不带参数。一次返回本机已有的额度，不等网络。标准输出一行 JSON，退出码 0。固定按 Claude Code、Codex、agy 的顺序列出，某一家读不到不影响另外两家。下例数字为示意。
+
+```json
+{"ok":true,"now":1798290000.0,"providers":[
+  {"name":"claude","reason":null,"windows":[
+    {"id":"five_hour","group":null,"minutes":300,"used_percent":42.0,"resets_at":1798293264,"at":1798289940.0},
+    {"id":"seven_day","group":null,"minutes":10080,"used_percent":17.0,"resets_at":1798686064,"at":1798289940.0}]},
+  {"name":"codex","reason":"no_data","windows":[]},
+  {"name":"agy","reason":null,"windows":[
+    {"id":"gemini-weekly","group":"Gemini Models","minutes":10080,"used_percent":null,"resets_at":null,"at":1798200000.0}]}
+]}
+```
+
+- `now` 是查询所在机器的当前时间。`at` 是这份额度的取数时间。两者都是 Unix 秒，可以有小数，前端可用两者之差显示多久前取得。
+- `windows` 只列来源给出的窗口，数量和长度可变。`id` 用 Claude 的窗口名、Codex 的 `primary` 或 `secondary`、agy 的桶名。`group` 是 agy 的模型组名，其他两家为 `null`。`minutes` 是窗口长度，认不出为 `null`。
+- `used_percent` 是已用百分比（0 到 100），agy 由剩余比例换算。`resets_at` 是重置的 Unix 秒。未知的字段为 `null`，不能当成 0。仅在已知时用 100 减去已用百分比得到剩余百分比。
+- 每个窗口单独作废。`now >= resets_at` 时，`used_percent` 和 `resets_at` 一起变为 `null`。没有重置时间时，在 `now >= at + minutes × 60` 时作废。窗口和原来的 `at` 保留。系统时间回调后，Claude 和 agy 缓存中 `at > now` 的窗口也作废，未来的时间不会阻止 Claude 存新数或 agy 重新取数。
+- 有窗口时 `reason` 为 `null`，包括全部作废的情况。没有窗口时为 `not_installed`（在 PATH 的绝对目录中找不到程序）、`no_data`（尚未取得额度）或 `failed`（取数失败或格式不认识）。
+
+**更新和限制**
+
+- Claude Code 由新版 `corral start` 在启动时接入已有状态行。按工作目录的真实路径查找 Git 仓库，先查主仓库根的 `.claude/settings.local.json`，即使从工作树或子目录启动也一样。主仓库根是用户主目录且工作目录在别处时，跳过这一处。再依次查工作目录的 `.claude/settings.local.json`、`.claude/settings.json` 和用户的 `$CLAUDE_CONFIG_DIR/settings.json`（默认 `~/.claude/settings.json`）。遇到 Git 标记却认不准主仓库根、没有状态行、设置读不明白、用户自己带 `--settings` 或 `--setting-sources` 时不接。
+  - 查主仓库根时运行的 `git` 没有单独的超时限制，若它卡住，`corral start` 也会一直等。
+  - 只在本次启动的 `--settings` 里加命令，把原样输入交给原命令，不改配置。存数在后台同时跑，不占状态行输出。缓存锁最多等约 0.2 秒，helper 超过 1 秒就放弃这次。没有订阅额度、还没收到第一次回复、目录未信任、墙内不能写缓存时都可能取不到。
+  - 从本会话记录末尾最多 1 MiB 取主会话助手回复时间。只认有 `message.stop_reason` 的完整回复，出错记录只认 HTTP 429。回复时间必须晚于这个 agent 当前会话最近一次 `SessionStart`，读不到事件或核对不上会话时不更新。切换权限模式、打断或 `/resume` 到另一会话不会给旧额度换上新时间。多会话只保留时间最新的一份，停止 agent 后仍可查。
+  - 回复紧跟着工具结果到达时，旧额度可能先按新回复的时间存入缓存，随后同一时间的新额度会被跳过，显示可能落后一次回复。
+- Codex 读 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`）里的本机会话，包括在 corral 之外开的。按日期从近到远最多检查 4096 个目录项，在其中最近修改的 8 份记录各读末尾最多 64 KiB，取最后一条带额度的 `token_count`，再按事件时间取最新的一份。没有订阅额度、记录超出范围或格式变化时可能取不到。
+- 没有 agent 在跑时 Claude 和 Codex 不更新。在手机、网页或其他电脑用掉的额度，要等本机下一次收到带额度的回复才看得到。换了账号分不清，可能还显示上一个账号的数。
+- agy 未安装就报 `not_installed`。首次查询或距上次尝试已满 10 分钟时，先返回缓存，由后台运行一次 `agy usage --json`，下次查询可见结果。并发查询不重复取，没人查就不取。agy 用自己的登录联网，15 秒超时。成功时 `at` 取收到结果的时间。失败时保留上次成功的窗口和原时间，没有可用窗口时报 `failed`，10 分钟后再试。
+
+**兼容和部署**　Claude 和 agy 的缓存放在 `$CORRAL_HOME/.quota/`（默认 `~/.corral/.quota/`，目录 0700、文件 0600），不存状态行原文、会话内容或登录凭证。旧版 corral 忽略这些文件。部署时还要把共用 `.runtime/helper` 换成新版，单切 CLI 不会更新仍可用的旧 helper。helper 断链、版本旧或存数失败时原状态行照常运行。部署前已开的 Claude 需重开才会接入。
+
+对 paddock 是兼容新增，现有调用不变。在自己的任务里接 `quota`，可每分钟查一次。旧版 corral 报 `usage`、退出码 1，前端当作额度未知。
+
 ## 出错停下的一轮（R63）
 
 `corral status NAME` 和 `corral wait NAME` 的状态对象（含超时）增加只读字段 `failure`。只有状态为 `idle` 且认出最近一轮出错停下时才给原因，其他情况都为 `null`。示例如下。

@@ -61,7 +61,7 @@ pub fn status() -> Result<Value> {
 }
 
 /// The first executable file named `program` in an absolute directory on PATH.
-fn find(program: &str) -> Option<PathBuf> {
+pub(crate) fn find(program: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(program))
@@ -73,16 +73,33 @@ fn find(program: &str) -> Option<PathBuf> {
 
 /// The first non-empty line `program --version` prints, if it succeeds within the timeout.
 fn version(program: &Path) -> Option<String> {
-    let mut child = Command::new(program)
-        .arg("--version")
-        .stdin(Stdio::null())
+    let out = output(
+        Command::new(program).arg("--version").stdin(Stdio::null()),
+        VERSION_TIMEOUT,
+        u64::MAX,
+        false,
+    )?;
+    String::from_utf8_lossy(&out)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(str::to_owned)
+}
+
+pub(crate) fn output(
+    command: &mut Command,
+    timeout: Duration,
+    limit: u64,
+    cleanup_group: bool,
+) -> Option<Vec<u8>> {
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0)
         .spawn()
         .ok()?;
     let group = child.id() as libc::pid_t;
-    let mut stdout = child.stdout.take()?;
+    let mut stdout = child.stdout.take()?.take(limit);
     let (tx, rx) = mpsc::channel();
     // A child the program leaves behind may hold the pipe open, so read on a thread of its own.
     std::thread::spawn(move || {
@@ -90,8 +107,33 @@ fn version(program: &Path) -> Option<String> {
         let _ = stdout.read_to_end(&mut out);
         let _ = tx.send(out);
     });
-    let deadline = Instant::now() + VERSION_TIMEOUT;
-    let out = rx.recv_timeout(VERSION_TIMEOUT).ok();
+    let deadline = Instant::now() + timeout;
+    if cleanup_group {
+        // Descendants may keep stdout open. Observe the leader's exit without
+        // reaping it so its PID can't be reused before we signal the group.
+        let mut exited = false;
+        while Instant::now() < deadline {
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+            if unsafe {
+                libc::waitid(libc::P_PID, group as _, &mut info, flags) == 0
+                    && info.si_pid() == group
+            } {
+                exited = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+        let status = child.wait().ok()?;
+        if !exited || !status.success() {
+            return None;
+        }
+        return rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok();
+    }
+    let out = rx.recv_timeout(timeout).ok();
     let mut status = None;
     while out.is_some() && Instant::now() < deadline {
         if let Ok(Some(s)) = child.try_wait() {
@@ -108,11 +150,7 @@ fn version(program: &Path) -> Option<String> {
     if !status?.success() {
         return None;
     }
-    String::from_utf8_lossy(&out?)
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .map(str::to_owned)
+    out
 }
 
 /// The version a global hook file names as `CORRAL_INTEGRATION = <n>`; files without one are not
