@@ -226,26 +226,26 @@ model = "用户选定的模型"
 
 按 corral 技能开 agent，另外注意：
 
-- 名字用 AGENTS.md 规定的前缀，`--cwd` 指向它的 worktree。把读表选中的 `choices` 项的完整 `command` 放在 `--` 后，每条 `labels` 各加一个 `--label`（空数组就不带）。下面是拼接示意，占位符须替换为实际返回值；也可以用 `argv` 逐项传参。第一句话很短，只让它去读文件：
+- 名字用 AGENTS.md 规定的前缀，`--cwd` 指向它的 worktree。把读表选中的 `choices` 项的完整 `command` 放在 `--` 后，每条 `labels` 各加一个 `--label`（`labels` 为空数组就不带读表的标签），再另加一个 `--label task=<编号>`。下面是拼接示意，占位符须替换为实际返回值；也可以用 `argv` 逐项传参。第一句话很短，只让它去读文件：
 
   ```sh
-  corral start demo/dev-backend --unique --cwd <worktree> --env CAIRN_DISABLE=1 <读表 env 对应的 --env 参数> <读表 labels 对应的 --label 参数> --prompt "先读 AGENTS.md，再读 <任务文件>，照做。命令都在前台跑完，全部做完后，回复最后一行写 DONE。" -- <读表 command>
+  corral start demo/dev-backend --unique --cwd <worktree> --env CAIRN_DISABLE=1 <读表 env 对应的 --env 参数> <读表 labels 对应的 --label 参数> --label task=<编号> --prompt "先读 AGENTS.md，再读 <任务文件>，照做。命令都在前台跑完，全部做完后，回复最后一行写 DONE。" -- <读表 command>
   ```
 
   `corral start` 单独一条运行：前后不用 `&&`、`;`、`|` 接别的命令，一次运行里也只开一个 agent；建 worktree、提交、下面的 `corral wait`、用 `jq` 取结果都另起一条。用户的放行规则只认单独的 `corral start`，串起来就交给 Claude Code 的自动权限检查，开免确认 agent 时会被拦下。单独一条仍被拦，把这条命令交给用户，请用户在会话里用 `!` 开头运行。
 
   若所选 `choices` 项有 `env`，每项原样作为一个 `--env` 的参数传在 `--` 之前，按 shell 规则引用整个 `KEY=VALUE`，不执行其中的变量或命令；缺省或空数组就不带。
 
-  派给 amp 时不能带 `--prompt`：先 `corral start <名字> --unique --cwd <worktree> --env CAIRN_DISABLE=1 <读表 env 对应的 --env 参数> -- <读表 amp 的 command>`，下面的 `corral wait` 等到 `idle` 后，再用 `corral send <名字> "<同样那句话>"` 送第一句（见 corral 技能）。
-  派给 agy 照上面的样子带 `--prompt`（agy 不带它就一直是 `starting`），不带 `--label`，`--` 后用读表 agy 的 `command`。
-  派给 Kimi 同样带 `--prompt`，用 `kimi` 格的 `command`，把该项 `env` 每项各传一个 `--env`；内置值为 `KIMI_CODE_TRUST_WORKSPACE=1`，只对这次启动生效，不写 Kimi 的信任记录。内置命令为 `kimi --auto`，不加模型、强度，标签为空；`--auto` 不会打开提问框，需要提问的普通模式按 corral 技能启动。主控设了 `child-sandbox dev` 时 Kimi 照常继承，也可显式带 `--sandbox dev`；墙内查资料用自带搜索、读网页，不注入 Exa，墙内不能再派 agent。
+  派给 amp 时不能带 `--prompt`：先 `corral start <名字> --unique --cwd <worktree> --env CAIRN_DISABLE=1 <读表 env 对应的 --env 参数> --label task=<编号> -- <读表 amp 的 command>`，下面的 `corral wait` 等到 `idle` 后，再用 `corral send <名字> "<同样那句话>"` 送第一句（见 corral 技能）。
+  派给 agy 照上面的样子带 `--prompt`（agy 不带它就一直是 `starting`），不带读表的标签，`--` 后用读表 agy 的 `command`。
+  派给 Kimi 同样带 `--prompt`，用 `kimi` 格的 `command`，把该项 `env` 每项各传一个 `--env`；内置值为 `KIMI_CODE_TRUST_WORKSPACE=1`，只对这次启动生效，不写 Kimi 的信任记录。内置命令为 `kimi --auto`，不加模型、强度，读表的标签为空；`--auto` 不会打开提问框，需要提问的普通模式按 corral 技能启动。主控设了 `child-sandbox dev` 时 Kimi 照常继承，也可显式带 `--sandbox dev`；墙内查资料用自带搜索、读网页，不注入 Exa，墙内不能再派 agent。
 
-  派给 canter 同样带 `--prompt`，用 `canter` 格的 `command`，委派一律带 `--yolo`（内置命令 `canter --yolo`），不加模型、强度，标签为空。`--yolo` 是 Allow all，从不弹批准框，这次打开的会话也不套 canter 自带沙箱，不管 canter 配置怎么写（不带 `--yolo` 时按配置，默认开）；这个沙箱和 fence 是两回事。canter 不能套 fence 墙：带 `--sandbox` 或主控设了 `child-sandbox` 时，`corral start` 报 `unsupported_kind`，不要去掉墙重试，停下来告诉用户。
+  派给 canter 同样带 `--prompt`，用 `canter` 格的 `command`，委派一律带 `--yolo`（内置命令 `canter --yolo`），不加模型、强度，读表的标签为空。`--yolo` 是 Allow all，从不弹批准框，这次打开的会话也不套 canter 自带沙箱，不管 canter 配置怎么写（不带 `--yolo` 时按配置，默认开）；这个沙箱和 fence 是两回事。canter 不能套 fence 墙：带 `--sandbox` 或主控设了 `child-sandbox` 时，`corral start` 报 `unsupported_kind`，不要去掉墙重试，停下来告诉用户。
 
 - 本技能开的 agent（干活的、交叉审查的）一律带 `--env CAIRN_DISABLE=1`，不用 cairn（工作接续记忆）：它们的进度写在任务文件里，cairn 留给用户直接对话的主控。没装 cairn 时这个变量不起作用，照写即可，不要删。
   Codex 的默认启动模板还会关闭这个会话的 Codex 记忆（不改全局配置），直接使用读表返回的完整命令。`~/.codex/memories/` 是跨项目的，会把别的项目、工作上的内容带进来，旧约定也会和任务文件打架。
 
-- `--label` 使用读表返回的 `labels`，和命令里的参数一起取，不自己猜。默认 Claude Code、Codex 带强度和模型，看板靠它显示档位；pi、omp、amp、agy、Kimi、canter 不分档，默认标签数组为空。
+- `--label`：读表的标签使用读表返回的 `labels`，和命令里的参数一起取，不自己猜。默认 Claude Code、Codex 带强度和模型，看板靠它显示档位；pi、omp、amp、agy、Kimi、canter 不分档，读表标签为空。除了读表返回的 `labels`，每次都另加一个 `--label task=<编号>`，各家都带，包括 pi、omp、amp、agy、Kimi、canter：前端的看板和总览页靠它把 agent 和任务对上，不带的关掉以后不画。编号照抄任务文件名开头那段（`P5-29a-看板.md` 是 `P5-29a`，`R67-….md` 是 `R67`），大小写和后缀都不改；写错了看板会对不上。文件名没有编号的，用一个短名字。
 
 - 被委派的 agent 一律免确认启动，中途不弹权限框，也不会被自动检查拦下。各家的启动命令和标签在数据表里只写一次，使用第 3 节读表得到的完整命令，不再另加分档参数：
 
@@ -288,13 +288,13 @@ model = "用户选定的模型"
 - 结论写三五行，追加到任务文件末尾「## 主控审查」。最后一行记结果，四选一：`结果：一次过`、`结果：返工 N 次`、`结果：返工 N 次，升到 <档位>`、`结果：最高档返工仍不达标，已停下问用户`。N 是这件活累计返工次数，升过档的写最终档位，每件都记。主控不自己按结果调规则；用户要复盘时，把各件的结果行按档位和家汇总成表给用户。
 - 给用户汇报时，对方写的「踩过的坑」用自己的话转述一句（写的「没有」就不提）。你自己说的话会完整留在会话记录里，工具输出可能被截掉；坑出现在你的会话里，才能被记下来。
 
-要返工的写清楚是哪一条，交回原来的 agent：用 `corral send` 交过去，同样带 DONE 约定、挂提醒。复核只看改动的部分，只重跑和改动有关的检查。**每档最多返工一次**；再不过就重新读当前格子，按返回的 `rework` 读升档格子。先把原 agent 的完成记录留在任务文件里，再关掉原开发 agent，不用问用户；用升档格子的命令和标签开新 agent，仍在同一个 worktree、同一个分支，接着前一个的提交做。默认低 → 中、中 → 高，类别不变。没有升档格子的（默认高、碰要害）返工一次再不过，停下问用户。
+要返工的写清楚是哪一条，交回原来的 agent：用 `corral send` 交过去，同样带 DONE 约定、挂提醒。复核只看改动的部分，只重跑和改动有关的检查。**每档最多返工一次**；再不过就重新读当前格子，按返回的 `rework` 读升档格子。先把原 agent 的完成记录留在任务文件里，再关掉原开发 agent，不用问用户；用升档格子的命令和标签、带同一个 `--label task=<编号>` 开新 agent，仍在同一个 worktree、同一个分支，接着前一个的提交做。默认低 → 中、中 → 高，类别不变。没有升档格子的（默认高、碰要害）返工一次再不过，停下问用户。
 
 ## 6. 交叉审查：只给出错代价大的
 
 只给影响面是「碰要害」的活（第 3 节）：路由的交叉审查结论是「要」，或者你判定它碰了数据模型、并发和事务、安全和隐私、核心规则。看得见、改行为的活不做；本轮不改代码的调研、设计也不做。
 
-- 另开一个 agent 只读审查，重新读原任务所选格子，使用其 `review.choices` 的完整命令、标签和可选环境变量。交叉审查换一家：Claude Code 写的交 Codex，Codex 写的交 Claude Code。用户、项目指定或本机覆盖改变了开发者，或原格没配审查时，按实际开发者读对应的审查格：Claude Code、pi、omp、amp、agy、Kimi、canter 写的读 `review-codex`，Codex 写的读 `review-claude`。默认分别为 `gpt-6-astra` xhigh、`opus[1m]` xhigh，实际参数照读表；所需 `choices` 为空就停下告诉用户、不派。只给新审查者任务文件和 diff，不用原开发 agent。审查任务也写成文件（放主仓库工作区，派的时候给绝对路径，并写明它不在审查 worktree 里、只写这一个文件），依次写：
+- 另开一个 agent 只读审查，重新读原任务所选格子，使用其 `review.choices` 的完整命令、标签和可选环境变量，并带同一个 `--label task=<编号>`。交叉审查换一家：Claude Code 写的交 Codex，Codex 写的交 Claude Code。用户、项目指定或本机覆盖改变了开发者，或原格没配审查时，按实际开发者读对应的审查格：Claude Code、pi、omp、amp、agy、Kimi、canter 写的读 `review-codex`，Codex 写的读 `review-claude`。默认分别为 `gpt-6-astra` xhigh、`opus[1m]` xhigh，实际参数照读表；所需 `choices` 为空就停下告诉用户、不派。只给新审查者任务文件和 diff，不用原开发 agent。审查任务也写成文件（放主仓库工作区，派的时候给绝对路径，并写明它不在审查 worktree 里、只写这一个文件），依次写：
   - 背景：谁在哪个分支做了什么，主控已经审过什么；
   - 先读；
   - 要审查的代码：**它自己的 worktree**（`git worktree add --detach <审查 worktree> <分支>`；同一个分支不能在两个 worktree 里同时 checkout，git 会拒绝，所以只能 detached，顺带防它手滑提交；也不要和 dev 共用一个，它掉个文件就会挡住清理）、`git diff main...<分支>`，**只读，不改、不提交、不切分支**；写明可以跑哪些测试、不能碰什么；验证照「碰要害」那档的预算，不录屏、不做覆盖矩阵；
