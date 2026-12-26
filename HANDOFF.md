@@ -8,12 +8,13 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/b2f6477`（12-26，R60，`corral ls`、`corral status` 加只读字段 `started_by`，给出是哪个 agent 开的；只有 corral 程序变了，技能、插件没变，pony 没重启）。只有部署后新开的 agent 有这条记录，之前开的是 `null`。共用 helper 指 `versions/b2f6477/bin/corral`（12-26 换的，原来指的 `0f7cd08` 目录被删了）。退回：`~/.local/share/ranch/versions/b2f6477/bin/ranch deploy c21fb1f`。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/02d2060`（12-26，R61，加只读命令 `corral history`，查最近 24 小时每个 agent 的状态段，停掉的存在 `~/.corral/.history/`；只有 corral 程序变了，技能、插件没变，pony 没重启）。共用 helper 仍指 `versions/b2f6477/bin/corral`（12-26 换的，原来指的 `0f7cd08` 目录被删了；R61 没改钩子，不用换），所以 `b2f6477` 目录不能删。退回：`~/.local/share/ranch/versions/02d2060/bin/ranch deploy b2f6477`。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `b2f6477`（12-26，R60，`corral ls`、`corral status` 加只读字段 `started_by`，给出是哪个 agent 开的；只有 corral 程序变了，技能、插件没变，pony 没重启）。那次部署后新开的 agent 才有这条记录，之前开的是 `null`。
 - 上一版 `c21fb1f`（12-12，R59，corral 给配了 UserPromptSubmit 钩子的 canter 送话不再误报 not_delivered；只有 corral 程序变了，pony 没重启）。修好的翻译跑在每个 agent 的 pen 里：那次部署前已在跑的 canter 要重开或 `corral upgrade` 才生效。
 - 上一版 `42f3477`（11-23，corral 技能 description 删掉 "even if you are Claude Code or Codex yourself"：agy 拒收这种措辞，报 429；只有 corral 程序变了，三份 corral 技能已重装，pony 没重启）。
 - 上一版 `b02679a`（11-11，R58，pony 在 Slack 上回答 canter 的提问框、给批准框「允许这一次」和计划批准；corral 加 `corral answer`；corral、pony 程序变了，技能没变，pony 已重启）。Slack 应用已打开交互（Interactivity）。共用 helper 指 `versions/0f7cd08/bin/corral`（R58 没改钩子，不用换）。canter 要用新版 pen（部署后新开，或 `corral upgrade`）才能在 Slack 上答；旧 pen 的 canter，pony 照旧说「请回电脑处理」。canter 主控的频道还没绑（`#canter` 绑的 canter 仓库主控是 Claude Code）。退回：`~/.local/share/ranch/versions/b02679a/bin/ranch deploy 0f7cd08`。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
 - 再上一版 `0f7cd08`（11-11，R57e，canter 干活时经公开接口插话）。再上一版 `864d900`（11-09，R57b，`corral send --steer` 干活时插话）、`d20e05f`（11-03，R56 后续：技能说明改成 canter `--yolo` 不套自带沙箱）、`5f065af`（11-03，R56b + R56c，corral、pony、派活表接 canter）、`f4a9a29`（10-28，R55，派活技能要求 `corral start` 单独一条运行）、`2867360`（10-25，R51 + R52，`corral stop` 与 `ls` 用 stop.lock 协调；部署前已在跑的 agent 仍用旧 pen，对它们 stop 和 ls 同时跑仍可能丢退出记录）、`78cdf10`（10-24，R48g2，pony 在 Slack 上回答 Kimi 的提问框、批准框）、`25b4598`（10-24，R48f，Kimi 能套 `dev` 墙）、`03c265e`（10-24，R50b，`corral terminal-colors`）、`8a6b239`（10-24，R48e）、`5abf1f8`（10-24，R48d，Kimi 进派活表、题目给 pony）、`0232198`（10-24，R48c，Kimi 基本接入；本机 `~/.kimi-code/config.toml` 装了 corral 的标记块）、再上一版 `dd4d661`（10-23，R47c + R47d）、`dd02e36`（R47c）、`a04f7dd`（R47a + R47b）。本机派活表写了 `kimi` 的段时，退到 R48d 之前要先删掉这些段（见 CONTRACT）。再往前退回用 `versions/b02679a/bin/ranch deploy <版本>`，它会按程序内容列出要做的事；helper 退到 R47c（`dd02e36`）之前时，pony 拿不到原始命令，只是不给 Bash 的「允许」按钮，一般不用退 helper；退到 R43（`2d63ee1`）之前的版本时，helper 要另外用旧版 corral 对一个 `/bin/cat` 测试 agent 做 `corral upgrade`。
-- 旧版本目录按规矩都保留、不删。但 12-26 13:27 发现只剩 `b2f6477` 和 `c21fb1f`，更早的都没了，谁删的没查到。下面和上面写的退回办法，凡是要用更早版本的，都要先从那个提交重新打包。helper 指着的版本被删时，所有在跑的 agent 报不了状态（钩子报 `helper: No such file or directory`），照下面「共用的 helper」那条换掉就好，不用重开 agent。
+- 旧版本目录按规矩都保留、不删。但 12-26 13:27 发现只剩 `b2f6477` 和 `c21fb1f`（现在加上 `02d2060`），更早的都没了，谁删的没查到。下面和上面写的退回办法，凡是要用更早版本的，都要先从那个提交重新打包。helper 指着的版本被删时，所有在跑的 agent 报不了状态（钩子报 `helper: No such file or directory`），照下面「共用的 helper」那条换掉就好，不用重开 agent。
 - 技能：corral 技能（`corral install-skills`）和 corral-dispatch 技能（`ranch dispatch install-skills`）装在 `~/.claude/skills/`、`~/.agents/skills/`、`~/.gemini/config/skills/`；技能内容编进程序，改技能要先打新版本再重装。
 - 全局插件：amp 在 `~/.config/amp/plugins/corral.ts`；agy 在 `~/.gemini/config/plugins/corral/`。两个 `integration status` 都是 same。
 - pony：launchd 用户服务 `local.ranch.pony`（`~/Library/LaunchAgents/local.ranch.pony.plist`）；配置和凭证在 `~/.pony`（目录 0700、凭证 0600），直连 Slack 不用代理；工作区里只有用户一人；绑了哪些频道看 `pony status`。
@@ -58,6 +59,8 @@
 - pony 没接插话（R57c 搁置）：有人用 `send --steer`（主控、终端、paddock 回复框）插进 pony 正在跟踪的一轮时，插话会刷新 `turn_started`，pony 可能把回复贴错线程、贴两遍或漏贴，旧的「打断」按钮可能报「已经开了新的一轮」不按。不会误按危险操作。canter 的插话（R57e）不开新轮、不刷新 `turn_started`，不受这条影响。
 - pony 答 canter（R58）：用 apply_patch 改文件的模型（canter `apply_patch_models`），改文件框在 Slack 上只给「拒绝」；canter 子 agent 的框照旧「回电脑处理」；Slack 真机验收不专门做（用户 11-11：先接入，实际用到有问题再修）。
 - 全套测试偶有 1 个失败、再跑就过：hook 协议测试等合成 agent 写参数文件超时（R17b 见过一次，没复现，原因未查明；最像 `protocol.rs` 的 `injected_hooks_use_the_namespace_entry_and_adapter_arguments_are_preserved`，R54 在它的等待处加了诊断，再失败时断言信息里有 status、read、pen.log，照这些查）。
+- `tests/kimi.rs` 的 `prompt_waits_for_the_editor_and_keeps_a_leading_dash` 偶发失败（12-26 见过一次，单独跑 3 次都过）：测试等文件出现就读，可能读到还没写内容的空文件。
+- `corral history`（R61 审查第 3、4 条）：每次存档都要把 `.history` 里全部旧存档读一遍，存档特别多时 `ls` 清理和同名重开变慢（300 份、每份 1000 段时约 0.1 秒）；磁盘写满时会留下不会自动删的 `.tmp` 小文件。改法见 `docs/任务/R61-审查.md`。
 - agy 的已知限制见 DESIGN §7「接入 agy」。
 - Kimi（R48g2 审查，可以不改的）：Kimi 子 agent 的 wire 每次 `status` 都从头读（8 个 8 MB 时约 38 ms）；子框和主框同时开、子框先关后，主框不重发提醒，仍停在「回电脑处理」。Kimi 的按键和框的行为照 2.3.1 摸的，Kimi 升级后要重新核对（见 `docs/调研/R48g-Kimi提问和批准框.md`）。
 - 套墙的 Kimi（R48f 审查）：墙内能读写所有 Kimi 会话（含批准记录、定时任务），墙外恢复时会生效，套过墙的会话不要在墙外直接恢复；`server.token`、`device_id`、`credentials/mcp/`、别的项目的会话墙里可读；种类数据不支持 `deny_read`。要隔离另开任务。
