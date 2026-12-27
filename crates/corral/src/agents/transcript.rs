@@ -5,6 +5,7 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
 };
 
 /// Return the open file too, so a session check reads the same file even after a rename.
@@ -80,6 +81,55 @@ pub(super) fn timestamp(text: &str) -> Option<f64> {
         return None;
     }
     Some(seconds as f64 + f64::from(number(20, 23)?) / 1000.0)
+}
+
+// Keep whole seconds, accepting optional fractional seconds and a UTC offset.
+pub(super) fn whole_seconds(text: &str) -> Option<i64> {
+    let (date, rest) = text.split_at_checked(19)?;
+    let zone = if let Some(s) = rest.strip_prefix('.') {
+        if !s.as_bytes().first()?.is_ascii_digit() {
+            return None;
+        }
+        s.trim_start_matches(|c: char| c.is_ascii_digit())
+    } else {
+        rest
+    };
+    let offset = match zone.as_bytes() {
+        b"Z" => 0,
+        [sign @ (b'+' | b'-'), a, b, b':', c, d]
+            if [a, b, c, d].iter().all(|x| x.is_ascii_digit()) =>
+        {
+            let h = (a - b'0') * 10 + (b - b'0');
+            let m = (c - b'0') * 10 + (d - b'0');
+            if h > 23 || m > 59 {
+                return None;
+            }
+            (i64::from(h) * 3600 + i64::from(m) * 60) * if *sign == b'-' { -1 } else { 1 }
+        }
+        _ => return None,
+    };
+    Some(timestamp(&format!("{date}.000Z"))? as i64 - offset)
+}
+
+pub(super) fn missing_file(
+    dir: &Path,
+    snap: &Value,
+    settled: impl Fn(&Value) -> bool,
+) -> std::io::Result<Option<PathBuf>> {
+    // turn_started and reply can belong to a previous session.
+    // Only on a miss, check this session's settled events up to the snapshot.
+    let events = File::open(dir.join("events"))?;
+    let mut rows = Rows::new(&events, snap["offset"].as_u64().unwrap_or_default());
+    while let Some((_, e)) = rows.next()? {
+        if e["inst"] == snap["inst"]
+            && e["session_id"] == snap["main_session"]
+            && (settled(&e)
+                || matches!(e["ev"].as_str(), Some("Stop" | "StopFailure" | "Interrupt")))
+        {
+            return Err(std::io::Error::other("missing transcript file"));
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Default)]

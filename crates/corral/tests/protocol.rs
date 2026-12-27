@@ -541,8 +541,8 @@ fn pasted(text: &str) -> String {
 }
 
 #[test]
-fn claude_and_pi_send_confirm_expanded_tabs() {
-    for kind in ["claude", "pi"] {
+fn claude_pi_and_agy_send_confirm_expanded_tabs() {
+    for kind in ["claude", "pi", "agy"] {
         let (lab, sent) = send_with_input(kind, "a\tbc\td", "a    bc    d");
         assert_eq!(sent["confirmed"], true);
         assert_eq!(sent["merged_with_draft"], false);
@@ -588,6 +588,20 @@ fn pi_send_still_reports_missing_ordinary_input() {
     assert_eq!(out.status.code(), Some(3));
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(result["error"], "not_delivered");
+}
+
+#[test]
+fn agy_send_allows_missing_input_only_for_slash_commands() {
+    let lab = send_session("agy");
+    let sent = lab.json(&["send", "lab/main", "/help", "--timeout", "0.1"]);
+    assert_eq!(sent["ok"], true);
+    assert_eq!(sent["confirmed"], false);
+    let out = lab.out(&["send", "lab/main", "!echo hi", "--timeout", "0.1"]);
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"],
+        "not_delivered"
+    );
 }
 
 #[test]
@@ -647,8 +661,8 @@ fn pi_send_after_confirms_expanded_tabs() {
 }
 
 #[test]
-fn pi_and_omp_send_after_finish_an_unconfirmed_command_as_sent() {
-    for kind in ["pi", "omp"] {
+fn pi_omp_and_agy_send_after_finish_an_unconfirmed_command_as_sent() {
+    for kind in ["pi", "omp", "agy"] {
         let lab = send_after(kind, "/tree");
         let sent = finished_after(&lab);
         assert_eq!(sent["phase"], "sent", "{sent}");

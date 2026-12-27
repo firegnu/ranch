@@ -110,38 +110,12 @@ fn parse(bytes: &[u8], at: f64) -> Option<Vec<Window>> {
                     _ => None,
                 },
                 used_percent: fraction.map(|f| 100.0 - 100.0 * f),
-                resets_at: bucket["reset_time"].as_str().and_then(reset),
+                resets_at: bucket["reset_time"]
+                    .as_str()
+                    .and_then(transcript::whole_seconds),
                 at,
             });
         }
     }
     Some(windows)
-}
-
-// Keep whole seconds, accepting optional fractional seconds and a UTC offset.
-fn reset(text: &str) -> Option<i64> {
-    let (date, rest) = text.split_at_checked(19)?;
-    let zone = if let Some(s) = rest.strip_prefix('.') {
-        if !s.as_bytes().first()?.is_ascii_digit() {
-            return None;
-        }
-        s.trim_start_matches(|c: char| c.is_ascii_digit())
-    } else {
-        rest
-    };
-    let offset = match zone.as_bytes() {
-        b"Z" => 0,
-        [sign @ (b'+' | b'-'), a, b, b':', c, d]
-            if [a, b, c, d].iter().all(|x| x.is_ascii_digit()) =>
-        {
-            let h = (a - b'0') * 10 + (b - b'0');
-            let m = (c - b'0') * 10 + (d - b'0');
-            if h > 23 || m > 59 {
-                return None;
-            }
-            (i64::from(h) * 3600 + i64::from(m) * 60) * if *sign == b'-' { -1 } else { 1 }
-        }
-        _ => return None,
-    };
-    Some(transcript::timestamp(&format!("{date}.000Z"))? as i64 - offset)
 }

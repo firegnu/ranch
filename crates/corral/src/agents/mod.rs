@@ -60,6 +60,13 @@ pub(crate) struct PromptFormat {
     pub received: fn(&str) -> Option<&str>,
 }
 
+impl PromptFormat {
+    const EXPAND_TABS: Self = Self {
+        sent: |s| s.contains('\t').then(|| s.replace('\t', "    ")),
+        received: |_| None,
+    };
+}
+
 pub(crate) trait Adapter: Sync {
     /// The program's file name that selects this adapter; also recorded as the agent's `kind`.
     fn kind(&self) -> &'static str;

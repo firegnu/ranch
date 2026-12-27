@@ -163,25 +163,29 @@ impl Record {
             "FileChange" => {
                 if let Some(files) = item["changes"].as_object().filter(|m| !m.is_empty()) {
                     for (i, (file, change)) in files.iter().enumerate().rev() {
-                        let edit = edit(change, page.details());
+                        let edit = (status == "ok" && item["status"] == "completed")
+                            .then(|| edit(change, page.details()));
                         let tool = Item::Tool {
                             name: kind,
                             action: "edit",
                             target: Some(file),
                             status,
                             seconds: self.duration(),
-                            counts: edit.counts,
+                            counts: edit.as_ref().and_then(|e| e.counts),
                             input: change,
                             output: item["stderr"]
                                 .as_str()
                                 .filter(|s| !s.is_empty())
                                 .or_else(|| item["stdout"].as_str()),
                             persisted: false,
-                            changes: vec![Change {
-                                file,
-                                old: edit.old.as_deref(),
-                                new: edit.new.as_deref(),
-                            }],
+                            changes: edit
+                                .iter()
+                                .map(|edit| Change {
+                                    file,
+                                    old: edit.old.as_deref(),
+                                    new: edit.new.as_deref(),
+                                })
+                                .collect(),
                         };
                         if !page.push((pos, i), at, changed, tool) {
                             return false;

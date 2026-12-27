@@ -50,20 +50,7 @@ pub fn locate(
         return Ok(Some(path));
     }
 
-    // turn_started and reply can belong to a previous session after /new.
-    // Only on a miss, check this session's settled events up to the snapshot.
-    let events = File::open(dir.join("events"))?;
-    let mut rows = Rows::new(&events, snap["offset"].as_u64().unwrap_or_default());
-    while let Some((_, e)) = rows.next()? {
-        if e["inst"] == snap["inst"]
-            && e["session_id"] == session
-            && (settled(&e)
-                || matches!(e["ev"].as_str(), Some("Stop" | "StopFailure" | "Interrupt")))
-        {
-            return Err(io::Error::other("missing transcript file"));
-        }
-    }
-    Ok(None)
+    super::missing_file(dir, snap, settled)
 }
 
 pub struct Branch<'a> {
