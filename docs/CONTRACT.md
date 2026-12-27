@@ -207,6 +207,7 @@ omp 19.8.14 决定自动重试时会给扩展发 `willContinue:true`，这种事
 
 - amp、agy 和 Kimi 需要看屏幕或标题才能认出的批准框，可能记为 `working` 或 `idle`。
 - Claude Code 按 Esc 打断没有钩子，期间有人查 `status` 才能从会话记录认出。没人查时，`working` 可能持续到下一个事件。Kimi 从会话记录推断的状态也只在查时更新，使用记录中的时间。
+- agy 没报结束钩子时，`history` 只显示查状态时已认出的打断，不自己读屏。若提示在下次查状态前消失，历史里可能一直是 `working`，见 R79。
 - canter 和服务端断开时，`status` 报 `unknown`，历史保留断开前的状态。
 - 刚启动那一段有两种情况和 `status` 对不上。Kimi 打开后还没提问，`status` 是 `idle`，历史是 `starting`，到第一次提问为止；带 `--prompt` 启动、提示词还没被接收时，`status` 是 `starting`，历史已经是 `idle`。
 - Codex、pi、omp 的出错结束按 R63 识别，历史只给 `StopFailure` 事件名。暂停和恢复没有时间记录，暂停期间沿用暂停前的状态。
@@ -391,7 +392,10 @@ ranch dispatch reset <名字> [--if-version <版本>]
 - `corral wait NAME` 在这一轮返回 `ok: true, result: "interrupted"`（退出码 0），不返回 `idle`；原有暂停、blocked、超时等规则不变。
 - `corral reply NAME` 在这一轮返回 `ok: false, error: "no_reply", interrupted: true`（退出码 1），不给出上一轮的回复。下一轮开始后恢复原有回复读取规则。
 - `send --after NAME` 不因这次中断结束等待，原提醒继续等下一轮正常结束；原有 `--timeout` 截止时间不延长，到期仍照旧送。收到提醒仍要查状态和回复，不能当成做完。
-- 识别范围：Codex、amp 的 Interrupt 和 pi 的 `agent_settled.aborted` 已通过真人打断、真人继续后的完整实测。amp 的中断快捷键是连续两次 Esc。agy 保留 USER_CANCELED → Interrupt 映射，收到时适用上述行为，但本次 Esc 实测没有结束钩子，仍报 working、reply 仍可能返回旧回复；用户同意本轮保留此限制。
+- 识别范围：Codex、amp 的 Interrupt 和 pi 的 `agent_settled.aborted` 已通过真人打断、真人继续后的完整实测。amp 的中断快捷键是连续两次 Esc。
+- agy（R79）：收到 `USER_CANCELED` 仍按 `Interrupt` 处理。按 Esc 没有结束钩子时，用户同意只为 agy 读屏认打断。只认最下面的输入框上沿正上方那句 `⎿  Interrupted · What should Antigravity CLI do instead?`，包括开头的 `⎿`，允许 50 列时 `instead?` 折到下一行。正文、历史和新一轮开始前的旧画面不算。没有屏幕、提示变了或窗口太窄认不全，仍报 `working`，不报错。
+  - 没人查 `status` 时要等下次查才认得出，`wait`、`reply`、`send` 和提醒查状态时也会认。第一次查之前提示已被盖住就可能漏掉。认出后按本节规则报 `idle`、`interrupted:true`，再开菜单或后台工具晚报 `PostToolUse` 也不变。普通 `send` 可以接着送，下一轮输入清掉打断标记。
+  - 命令、字段、退出码不变，paddock 不用改。查询和提醒用新版 corral 即可，已开着的 agy 不用重开，也不用换共用 helper。
 - omp（R25）：`agent_end.willContinue` 不为 `true` 时，只看 `messages` 中最后一条 assistant 消息；同时满足 `stopReason: "aborted"`、`errorMessage: "Interrupted by user"`、整数 `errorId` 含 UserInterrupt 位（67108864）才转成 `Interrupt`，适用本节全部规则。`message_end` 的标记本身不结束这一轮；Esc 只取消命令后模型继续正常结束仍为 `Stop`，`"Request was aborted"` 等其他中止和 `willContinue` 路径照旧。出错停下按 R63 处理，原 0.25 秒结束延迟和可重试错误的 2.5 秒延迟不变。采集器已原样记录消息，不用更换采集器或重开 omp。调用方和提醒进程须用新版；内部 cursor 缓存 7 → 8，重放旧 reader 已误判为 Stop 的原始事件，新旧 reader 交替读取时各自重建，事件格式仍为 v1/v2。R25 不增加公开字段或状态值，paddock 不用动；旧版调用方和旧提醒仍有原来的误判。
 - Claude Code（R24）：新版钩子记录 `transcript_path`。新版命令行对仍未收到明确结束事件的一轮，在状态为 `working` 或被空闲通知变为 `idle` 时，只读该主会话对话记录末尾最多 64 KiB。最近的用户记录须为明确的 `[Request interrupted by user]` 或 `[Request interrupted by user for tool use]`，且其 UTC 毫秒时间戳严格晚于最近一次 `UserPromptSubmit`；显式 `isSidechain: true`、其他会话、后面已有新的用户或 assistant 记录时不认旧标记。识别后按 `Interrupt` 处理并保留到后续输入或结束事件，状态为 `idle`、`interrupted: true`，适用本节的 wait、reply、提醒规则，send 可送入新话。已确认打断后若同轮工具钩子将状态拉回 working，会重新核对标记并恢复 interrupted idle；稳定的已识别 idle 不重复读取，正常 Stop 或 StopFailure 后仍不重新识别。wait 和提醒沿用原轮询，不等待空闲通知或静默超时。新输入钩子已到、对话记录尚未写入时，时间比较排除旧标记。路径缺失、文件读不到、末尾没有完整标记、格式不认识时退回原有行为，不猜打断；使用非阻塞打开并检查实际 FD 为普通文件，FIFO 及指向 FIFO 的链接不阻塞查询。`interrupted: false` 不能保证没有被打断。
 - 对 paddock：兼容新增字段和 wait 结果值；现有状态显示不用动，reply 报错时不显示旧预览即可。要显示「被打断」或区分 wait 的新结果值，在 paddock 自己的任务里接；本任务不改 paddock。

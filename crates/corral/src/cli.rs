@@ -154,27 +154,27 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
             public[key] = value.clone();
         }
     }
-    let snapshot = if agents::known(m["kind"].as_str().unwrap_or("")) {
-        let mut snap = events::read(
+    let snapshot = if let Some(agent) = adapter {
+        let screen = st["screen"].as_str();
+        let mut snap = events::snapshot_with_screen(
             &d,
             st["instance"].as_str().unwrap_or(""),
             Path::new(m["cwd"].as_str().unwrap_or("")),
             m["kind"].as_str().unwrap_or(""),
+            true,
+            screen.zip(st["last_output"].as_f64()),
         )?;
         if m["kind"] == "kimi" {
             snap["kimi_started"] = st["started"].clone();
         }
-        if let Some(adapter) = agents::find(m["kind"].as_str().unwrap_or("")) {
-            events::observe_transcript(&d, &mut snap, adapter)?;
-        }
+        events::observe_transcript(&d, &mut snap, agent)?;
         // Started with a first prompt: idle only once that prompt was taken. An agent whose
         // session was adopted (`events::adopt`) may have lost the prompt's hook with the session
         // start; a later event than the session start shows its turn went on anyway.
         let kind = m["kind"].as_str().unwrap_or("");
         if snap["state"] == "starting"
             && snap["main_session"].is_null()
-            && agents::find(kind)
-                .is_some_and(|a| st["screen"].as_str().is_some_and(|s| a.input_ready(s)))
+            && screen.is_some_and(|s| agent.input_ready(s))
         {
             snap["state"] = json!("idle");
         }
@@ -191,14 +191,12 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
             snap["state"].clone()
         };
         // An agent whose hooks cannot report a pending approval may show it in its terminal.
-        if agents::find(m["kind"].as_str().unwrap_or("")).is_some_and(|a| {
-            agents::waits_on_terminal(
-                a,
-                public["state"].as_str().unwrap_or(""),
-                st["title"].as_str().unwrap_or(""),
-                st["screen"].as_str(),
-            )
-        }) {
+        if agents::waits_on_terminal(
+            agent,
+            public["state"].as_str().unwrap_or(""),
+            st["title"].as_str().unwrap_or(""),
+            screen,
+        ) {
             public["state"] = json!("blocked");
         }
         if public["state"] == snap["state"] {

@@ -32,6 +32,14 @@ fn string(v: &Value) -> String {
     }
 }
 fn update(s: &mut Value, e: &Value, adapter: Option<&dyn Adapter>) {
+    let ev = e["ev"].as_str().unwrap_or("");
+    // A background tool can finish after the interruption has scrolled out of view.
+    if ev == "PostToolUse"
+        && s["interrupted"] == true
+        && adapter.and_then(Adapter::screen_interrupt).is_some()
+    {
+        return;
+    }
     if e["ev"] == "StopFailure"
         && e.get("failure").is_none()
         && adapter.is_some_and(|a| a.ignore_stop_failure(s))
@@ -46,7 +54,6 @@ fn update(s: &mut Value, e: &Value, adapter: Option<&dyn Adapter>) {
         s["transcript_path"] = json!(path);
     }
     let previous = s["state"].clone();
-    let ev = e["ev"].as_str().unwrap_or("");
     if ev == "PermissionRequest"
         && (e["tool_name"] == "AskUserQuestion" || e.get("questions").is_some())
     {
@@ -300,11 +307,29 @@ pub(crate) fn snapshot(
     kind: &str,
     cache: bool,
 ) -> Result<Value> {
+    snapshot_with_screen(dir, instance, cwd, kind, cache, None)
+}
+
+pub(crate) fn snapshot_with_screen(
+    dir: &Path,
+    instance: &str,
+    cwd: &Path,
+    kind: &str,
+    cache: bool,
+    screen: Option<(&str, f64)>,
+) -> Result<Value> {
     let f = match File::open(dir.join("events")) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(fresh(instance)),
         Err(e) => return Err(e.into()),
     };
+    let adapter = crate::agents::find(kind);
+    let screen_interrupt = adapter.and_then(Adapter::screen_interrupt);
+    if cache && screen_interrupt.is_some() {
+        // Only the cursor remembers a vanished marker. Serialize its writers, including
+        // history and send confirmation, so a stale reader cannot undo the observation.
+        f.lock()?;
+    }
     let size = f.metadata()?.len();
     let mut s = state::read(dir.join("cursor"));
     // Older readers do not retain failures. Replay their caches; the event
@@ -333,7 +358,6 @@ pub(crate) fn snapshot(
     let mut input = BufReader::new(f);
     input.seek(SeekFrom::Start(start))?;
     let mut offset = start;
-    let adapter = crate::agents::find(kind);
     loop {
         let mut line = Vec::new();
         if input.read_until(b'\n', &mut line)? == 0 || line.last() != Some(&b'\n') {
@@ -380,6 +404,15 @@ pub(crate) fn snapshot(
     {
         update(&mut s, &event, adapter);
     }
+    // The pen dated this screen before we read the events. A newer prompt owns a new turn.
+    if let Some(interrupted) = screen_interrupt
+        && let Some((text, last_output)) = screen
+        && s["turn_open"] == true
+        && s["turn_started"].as_f64().is_some_and(|t| t < last_output)
+        && interrupted(text)
+    {
+        update(&mut s, &json!({"ev":"Interrupt","t":last_output}), adapter);
+    }
     trim_segments(&mut s, now);
     if original.is_some_and(|old| old != s) {
         state::write(&dir.join("cursor"), &s)?
@@ -404,8 +437,9 @@ pub(crate) fn observe_transcript(dir: &Path, s: &mut Value, adapter: &dyn Adapte
     if needs_transcript && let Some(t) = adapter.transcript_interrupt(s) {
         update(s, &json!({"ev":"Interrupt", "t":t}), Some(adapter));
     }
-    trim_segments(s, crate::now());
     if *s != original {
+        // The snapshot already trimmed the history. Only write if we observed a change.
+        trim_segments(s, crate::now());
         state::write(&dir.join("cursor"), s)?;
     }
     Ok(())
