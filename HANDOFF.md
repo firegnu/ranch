@@ -8,8 +8,9 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/e7d423f`（12-27，R78 + R79，`corral transcript` 能读 agy 的整段会话，给 agy 送带制表符的话不再误报、送 `/` 命令改报 `confirmed:false`，Codex 改文件失败不给行数；agy 被打断后报 `idle`、`interrupted:true`；只有 corral 程序变了，技能、插件没变，pony 没重启，已开着的 agent 不用重开）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/e7d423f/bin/ranch deploy 030ee83`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
-- 上一版 `030ee83`（12-27，R77，`corral transcript` 读 omp 新写法的改文件有文件名、行数和改动，一次改几个文件分几条；只有 corral 程序变了，pony 没重启）。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/1d07baa`（12-27，R80，`corral transcript` 能读 canter 的整段会话，给 canter 送带制表符的话不再误报、送 `!`、`/` 命令改报 `confirmed:false`；只有 corral 程序变了，技能、插件没变，pony 没重启，已开着的 agent 不用重开）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/1d07baa/bin/ranch deploy e7d423f`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `e7d423f`（12-27，R78 + R79，`corral transcript` 能读 agy 的整段会话，给 agy 送话不再误报，Codex 改文件失败不给行数；agy 被打断后报 `idle`、`interrupted:true`；只有 corral 程序变了，pony 没重启）。
+- 再上一版 `030ee83`（12-27，R77，`corral transcript` 读 omp 新写法的改文件有文件名、行数和改动，一次改几个文件分几条；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `67d849c`（12-27，R76，`corral transcript` 能读 omp 的整段会话，给 omp 送 `!`、`/`、`$` 命令改报 `confirmed:false`；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `d0320b7`（12-27，R75，给 pi 送带制表符的话不再误报没送到，送 `!`、`/` 命令改报 `confirmed:false`，`supports` 加 `steer`；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `2f03ee7`（12-27，R74，`corral transcript` 能读 pi 的整段会话；只有 corral 程序变了，pony 没重启）。
@@ -86,4 +87,5 @@
 - 偶发失败的测试（R73）：`history::segments_since_replay_and_archive_only_the_public_fields` 在全套测试里失败过一次（`tests/protocol/history.rs:126`，放掉锁后 `ls` 仍有一项 `starting:true`），主控连过 7 次，原因没查清。再出现就单独查。
 - 给 pi 送 `!`、`/` 命令（R75）：pi 执行了也不报输入事件，所以只报 `confirmed:false`；碰上 pi 正开着菜单、真没收到时也是这个结果，分不出来。
 - omp 的 `edit`：设置里能换成别的写法（`patch`、`hashline`、`apply_patch` 等），`corral transcript` 只认旧写法和现在默认的写法（R77），别的可能缺文件名和行数，没实测。omp 升级后先用真的 omp 试一次改文件。
+- `corral transcript` 读 canter 要 `998b8eb` 或更新的 canter（`canter-session.json` 里有 `transcriptPath`），旧版开的报 `transcript_unreadable`，要重开；5090 和 gcp 上的 canter 还是旧版。用技能命令送的话只看得到后面的文字，技能名不在 canter 的约定里（12-27 问过 canter/main，还没回）。不认识或没打全的 `/` 命令会留在 canter 输入框里，之后送的话会接在后面。
 - omp 干活时用 `--steer` 送 `$` 命令（R76 审查）：仍误报 `not_delivered`；`!`、`/` 命令在写入前就被拒绝（`usage`），不受影响。
