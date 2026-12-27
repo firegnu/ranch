@@ -8,8 +8,9 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/030ee83`（12-27，R77，`corral transcript` 读 omp 新写法的改文件有文件名、行数和改动，一次改几个文件分几条；只有 corral 程序变了，技能、插件没变，pony 没重启，已开着的 agent 不用重开）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/030ee83/bin/ranch deploy 67d849c`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
-- 上一版 `67d849c`（12-27，R76，`corral transcript` 能读 omp 的整段会话，给 omp 送 `!`、`/`、`$` 命令改报 `confirmed:false`；只有 corral 程序变了，pony 没重启）。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/e7d423f`（12-27，R78 + R79，`corral transcript` 能读 agy 的整段会话，给 agy 送带制表符的话不再误报、送 `/` 命令改报 `confirmed:false`，Codex 改文件失败不给行数；agy 被打断后报 `idle`、`interrupted:true`；只有 corral 程序变了，技能、插件没变，pony 没重启，已开着的 agent 不用重开）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/e7d423f/bin/ranch deploy 030ee83`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `030ee83`（12-27，R77，`corral transcript` 读 omp 新写法的改文件有文件名、行数和改动，一次改几个文件分几条；只有 corral 程序变了，pony 没重启）。
+- 再上一版 `67d849c`（12-27，R76，`corral transcript` 能读 omp 的整段会话，给 omp 送 `!`、`/`、`$` 命令改报 `confirmed:false`；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `d0320b7`（12-27，R75，给 pi 送带制表符的话不再误报没送到，送 `!`、`/` 命令改报 `confirmed:false`，`supports` 加 `steer`；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `2f03ee7`（12-27，R74，`corral transcript` 能读 pi 的整段会话；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `803c139`（12-27，R73，`corral transcript` 能读 Codex 的整段会话；只有 corral 程序变了，pony 没重启）。
@@ -76,6 +77,8 @@
 - `tests/kimi.rs` 的 `prompt_waits_for_the_editor_and_keeps_a_leading_dash`、`stop_waits_for_the_kimi_command_tree_and_leaves_unrelated_processes_alive` 偶发失败（12-26 各见过一次，都是机器忙时，单独跑 3 次都过）：测试等文件出现就读，可能读到还没写内容的空文件。
 - `corral history`（R61 审查第 3、4 条）：每次存档都要把 `.history` 里全部旧存档读一遍，存档特别多时 `ls` 清理和同名重开变慢（300 份、每份 1000 段时约 0.1 秒）；磁盘写满时会留下不会自动删的 `.tmp` 小文件。改法见 `docs/任务/R61-审查.md`。
 - agy 的已知限制见 DESIGN §7「接入 agy」。
+- agy 打断认的是它屏幕上那行 `⎿  Interrupted · What should Antigravity CLI do instead?`（R79）。agy 升级后先用真的 agy 打断一次看认不认得出；认不出就一直是 `working`。
+- agy 查状态时要锁 `events`（R79 交叉审查，没修，很少见）：正拿着锁的 `corral` 被 `corral pause` 或 Ctrl-Z 冻住时，查这个 agy 的 `status`、`wait` 和所有 `history` 会一直等，恢复那个进程就好。
 - Kimi（R48g2 审查，可以不改的）：Kimi 子 agent 的 wire 每次 `status` 都从头读（8 个 8 MB 时约 38 ms）；子框和主框同时开、子框先关后，主框不重发提醒，仍停在「回电脑处理」。Kimi 的按键和框的行为照 2.3.1 摸的，Kimi 升级后要重新核对（见 `docs/调研/R48g-Kimi提问和批准框.md`）。
 - 套墙的 Kimi（R48f 审查）：墙内能读写所有 Kimi 会话（含批准记录、定时任务），墙外恢复时会生效，套过墙的会话不要在墙外直接恢复；`server.token`、`device_id`、`credentials/mcp/`、别的项目的会话墙里可读；种类数据不支持 `deny_read`。要隔离另开任务。
 - `corral transcript`（R71 审查）：每翻一页都从文件末尾重新往前找，会话特别长时越往前越慢（165 MB 的翻到最前面一页 1.3 秒，33 MB 上下最慢约 0.1 秒）。
