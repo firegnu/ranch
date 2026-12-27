@@ -87,3 +87,17 @@ paddock 用真的 pi 跑 R74 时发现制表符误报和「看不出能不能插
 - 拿主意的地方：`--after` 在正常写出、按写入证据恢复、暂停后继续时共用同一确认时长。等不到可选输入事件时才沿用 `known:false` 的 `sent` 终态，旧版也能认出已经结束。没有需要主控决定的事。
 - 没做的事：真 pi 实测留给主控。没改插话行为、钩子、事件或游标格式、技能、paddock，没动用户的 agent，没部署、合并或推送。
 - 踩过的坑：没有。
+
+## 主控审查
+
+- 2026-12-27，ranch/main。看过全部 diff：pi 的规则只在它自己的适配器里，公用代码只问「这样的话是不是可能没有输入事件」；别家送话的路径没变；送出去的正文没变，不自动重发。没有必须改。
+- 重跑标准测试：662 通过、0 失败、21 忽略，clippy、fmt 通过。
+- 真 pi 实测（测试 agent 用现装的旧版开，命令用这一版）：
+  - 带制表符、多行加缩进和反引号的话约 0.4 秒内报送到，`last_input_source` 都是 `send`。
+  - `!echo hi`（前面带空格的也一样）、`/session`、`/tree` 约 2.4 秒报 `ok:true`、`confirmed:false`；`!` 命令在会话记录里确实执行了。
+  - `/Users/…` 开头的话照旧 `confirmed:true`；`/tree` 菜单开着时送普通话，照旧报 `not_delivered`。
+  - `--after` 送 `!` 命令记成 `sent`，送带制表符的话记成 `confirmed`。
+- `supports.steer`：真的 Claude Code、Codex 是 `true`，pi 是 `false`；其余各家用合成 agent 测过。
+- 已知限制：`!`、`/` 命令碰上菜单开着真没收到时，也只说没法确认，用户已知道。
+- 对 paddock：可以接 `supports.steer`，并把 `confirmed:false` 显示成「已送出，没法确认」。
+结果：一次过
