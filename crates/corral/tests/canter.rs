@@ -1209,6 +1209,35 @@ fn canter_failure_waits_for_idle_and_preserves_the_error_message() {
 }
 
 #[test]
+fn canter_send_confirms_expanded_tabs_after_an_empty_turn_start() {
+    let lab = Lab::new();
+    let server = FakeServer::new(&lab, "server.sock");
+    lab.start(&["--", "canter"]);
+    server.session("s", millis() as f64 / 1000. + 0.001);
+    lab.publish("s");
+    lab.wait_state("idle");
+    let sent = std::thread::scope(|scope| {
+        let sending = scope.spawn(|| lab.out(&["send", NAME, "a\tb", "--timeout", "2"]));
+        eventually(|| lab.status()["recent_sends"][0]["state"] == "written");
+        server.emit("s", "turn.started", json!({"turn":{"id":"t","input":[]}}));
+        server.emit(
+            "s",
+            "item.completed",
+            json!({"turnId":"t","item":{
+            "type":"userMessage","content":[{"type":"text","text":"a    b"}]}}),
+        );
+        sending.join().unwrap()
+    });
+    let source = lab.status()["last_input_source"].clone();
+    server.close_all();
+    lab.json(&["stop", NAME]);
+    let result: Value = serde_json::from_slice(&sent.stdout).unwrap();
+    assert_eq!(result["confirmed"], true, "{result}");
+    assert_eq!(result["merged_with_draft"], false);
+    assert_eq!(source, "send");
+}
+
+#[test]
 fn late_session_file_streams_turns_dialogs_and_interruption_through_public_commands() {
     let lab = Lab::new();
     let server = FakeServer::new(&lab, "server.sock");

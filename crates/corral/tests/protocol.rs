@@ -554,6 +554,24 @@ fn claude_pi_and_agy_send_confirm_expanded_tabs() {
 }
 
 #[test]
+fn canter_send_requires_receipts_for_paths_and_ordinary_text() {
+    let lab = send_session("canter");
+    for text in ["/Users/example/file notes", "hello"] {
+        let out = lab.out(&["send", "lab/main", text, "--timeout", "0.1"]);
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"],
+            "not_delivered"
+        );
+    }
+    for text in ["!echo hi", "/help"] {
+        let sent = lab.json(&["send", "lab/main", text, "--timeout", "0.1"]);
+        assert_eq!(sent["ok"], true);
+        assert_eq!(sent["confirmed"], false);
+    }
+}
+
+#[test]
 fn pi_send_prefers_a_matching_input_even_for_a_slash_prefix() {
     let (_, sent) = send_with_input("pi", "/Users/example/file", "/Users/example/file");
     assert_eq!(sent["confirmed"], true);
@@ -661,8 +679,8 @@ fn pi_send_after_confirms_expanded_tabs() {
 }
 
 #[test]
-fn pi_omp_and_agy_send_after_finish_an_unconfirmed_command_as_sent() {
-    for kind in ["pi", "omp", "agy"] {
+fn pi_omp_agy_and_canter_send_after_finish_an_unconfirmed_command_as_sent() {
+    for kind in ["pi", "omp", "agy", "canter"] {
         let lab = send_after(kind, "/tree");
         let sent = finished_after(&lab);
         assert_eq!(sent["phase"], "sent", "{sent}");

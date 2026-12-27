@@ -1,8 +1,10 @@
 //! canter's public session file and HTTP/SSE integration (R56).
-use super::{Adapter, Launch};
+use super::{Adapter, Launch, PromptFormat};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+mod transcript;
 
 pub(super) struct Canter;
 impl Adapter for Canter {
@@ -14,6 +16,24 @@ impl Adapter for Canter {
     }
     fn watcher(&self) -> Option<&'static dyn Watcher> {
         Some(&Canter)
+    }
+    fn transcript(&self) -> Option<crate::transcript::Reader> {
+        Some(transcript::read)
+    }
+    fn locate_transcript(&self, dir: &Path, snap: &Value) -> io::Result<Option<PathBuf>> {
+        transcript::locate(dir, snap)
+    }
+    fn prompt_format(&self) -> Option<PromptFormat> {
+        Some(PromptFormat {
+            fills_empty_prompt: true,
+            ..PromptFormat::EXPAND_TABS
+        })
+    }
+    fn input_event_optional(&self, text: &str, steer: bool) -> bool {
+        !steer
+            && text.split_whitespace().next().is_some_and(|word| {
+                word.starts_with('!') || word.strip_prefix('/').is_some_and(|s| !s.contains('/'))
+            })
     }
     fn steer_api(&self) -> Option<super::SteerApi> {
         Some(steer_input)

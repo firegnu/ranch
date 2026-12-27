@@ -58,12 +58,14 @@ pub(crate) type AnswerApi = fn(&Path, &str, &Value, &Value) -> Result<Value>;
 pub(crate) struct PromptFormat {
     pub sent: fn(&str) -> Option<String>,
     pub received: fn(&str) -> Option<&str>,
+    pub fills_empty_prompt: bool,
 }
 
 impl PromptFormat {
     const EXPAND_TABS: Self = Self {
         sent: |s| s.contains('\t').then(|| s.replace('\t', "    ")),
         received: |_| None,
+        fills_empty_prompt: false,
     };
 }
 

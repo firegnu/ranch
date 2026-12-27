@@ -167,7 +167,7 @@ pen 解析到 OSC 10/11 的单色查询时，若此刻没有 writer（没有客�
   - 停止专用于 Kimi：首个 TERM 前记录实际子孙及进程出生标识，后续信号前重新核对，跟踪存活子孙继续派生的进程；即使 Kimi 先退出，pen 仍等子树退出或到时 KILL。最后一步 KILL 后最多再等子树 5 秒，残留 PID 写进 `pen.log` 和 `exit.json` 的 `remaining_pids` 后退出；R48e 起，`corral stop` 的 JSON 也带上同一实例的非空 `remaining_pids` 数组，仍为 `ok:true`、命令退出码不变，没有残留则输出逐字不变。`stopped_by` 为 `null` 表示这次没取到退出记录，不能据此把缺少 `remaining_pids` 当成没有残留；有残留时停止约需 8 秒（TERM 后 3 秒 KILL，再最多等 5 秒），调用方的 `--timeout` 要留够。Kimi 本身仍未退出时 `exit_code` 保持未知，清理也不再阻塞等待它。别家停止步骤和输出不变，不按进程名字找目标。对 paddock：兼容新增可选字段，现有调用不用改。
   - 来历：`docs/调研/R48-接入Kimi-Code.md`、`docs/调研/R48b-Kimi-Code补测.md`、`docs/任务/R48c-Kimi-Code基本接入.md`。
 - 接入 canter（R56，用户 11-03；方案 `docs/调研/R56a-接入canter方案.md`，需求和用户原话 `docs/任务/R56-接入canter.md`）：
-  - canter 是用户自己写的 coding agent，一台机器一个常驻服务端，终端界面是客户端。用户定：状态来自订阅 canter 公开的快照和事件流，不靠钩子；订阅和翻译放在 canter 自己的适配器文件里，公共代码只加一个通用挂点。canter 不反向依赖 corral，corral 只用 canter 公开的接口（`--help`、canter DESIGN P2-83 节、协议 README），不读 canter 状态目录里 `server.json` 以外的文件。
+  - canter 是用户自己写的 coding agent，一台机器一个常驻服务端，终端界面是客户端。用户定：状态来自订阅 canter 公开的快照和事件流，不靠钩子；订阅和翻译放在 canter 自己的适配器文件里，公共代码只加一个通用挂点。canter 不反向依赖 corral，corral 只用 canter 公开的接口（`--help`、canter DESIGN P2-83、P2-281 节、协议 README）。状态目录只读 `server.json` 和 R80 查询时由 `transcriptPath` 指定的主会话记录。
   - 通用挂点：`Adapter` 加可选的 `watcher()`，声明这一家带一个盯状态的线程；pen 在 `run()` 开头起线程，换 pen 前、退出前收回。线程把翻译出的 v1 事件追加到 agent 的 `events` 文件（写法同钩子），状态机、回复、送话确认、`wait` 都走现有路径。别家不起线程，行为不变。
   - 开：corral 在 canter 的参数前加 `--session-file <agent 目录>/canter-session.json --close-on-exit`，首句照默认放 `--` 后。线程读会话文件跟着会话换订阅，从 `<stateDir>/server.json` 找服务端，`GET /v1/info` 核对 `protocolVersion` 和 `features.managedClients`，订阅一律 `observe=true`（不算 canter 的客户端）。还没有会话文件（刚启动或卡在信任框）报 `starting`。corral 不替用户记 canter 的目录信任（用户 11-03 选「不记，卡住时我去点」）。
   - 状态：空闲只看 `session.status`（一轮结束不等于空闲：目标续跑、后台叫醒会再开一轮）；回到 idle 时按最后一轮的结果写 `Stop`／`Interrupt`／`StopFailure`；`request.opened` 写 `PermissionRequest`，带 `command`、`questions`；子 agent 的框也算 blocked。`status` 另报 `interaction:{kind,count,running}`（同 Kimi）。`events.rs`、`cli.rs` 里只认 `AskUserQuestion`／`Bash`／`claude` 的门槛放宽成「带了字段就留」，别家结果不变。线程断开超过 20 秒或旧 pen 报 `unknown`。
@@ -181,18 +181,19 @@ pen 解析到 OSC 10/11 的单色查询时，若此刻没有 writer（没有客�
   - 实现：R56b corral 本体、R56c pony 和派活表、技能，见方案第 14 节。
   - 回答请求（R58）：`interaction.request` 兼容新增主会话最前面的请求编号、种类和批准内容；存在子 agent 请求时不给该字段。`corral answer NAME --instance INSTANCE --request ID` 配合 `--option LABEL`、`--text TEXT`、`--allow-once` 或 `--approve-plan`，只走适配器可选的 `answer_api`。pen 核对实例、暂停、最近人工输入和最前面的请求，适配器核对公开会话文件与主会话，再向公开 requests 接口发送 `clientName:corral`。请求在有界线程执行，升级等待线程收回；不按键、不自动重发。成功、alreadyResolved、明确拒绝和结果不明分别返回，详见 CONTRACT。
 
-### 送达确认（R72、R75、R76、R78，用户 12-27）
+### 送达确认（R72、R75、R76、R78、R80，用户 12-27）
 
 Claude Code 把每个制表符换成四个空格，还会给整段粘贴加标签和换行。适配器给出比对用的正文。普通发送和 `--after` 按展开制表符后的文字给 pen 记摘要，终端仍写原文。确认时保留原有的输入摘要匹配，再用最新输入去掉粘贴包装后的正文区分整段送达和混入草稿。读会话也用同一套去包装规则。
 
 `status` 只按整段摘要认发送来源，Claude Code 的发送记录还须晚于上一条输入，以免下一轮重复的文字沿用旧来源。事件和游标保留原始记录，普通发送和新建的 `--after` 不用换共用 helper 或重开 agent。`--steer` 的发送摘要由 pen 算，旧 pen 仍按原文算，带制表符的插话可能标成 `agent`。paddock 不用动。
 
 - pi 的输入框也把每个制表符换成四个空格，但不给长话包标签。适配器沿用同一套摘要和来源比对，终端仍写原文。
+- canter 同 pi 展开制表符。R59 的空输入和随后补记的正文共用开轮时间，认发送来源时跳过同一时刻的占位输入。普通发送和 `--after` 的首词以 `!` 开头，或以 `/` 开头且不再含 `/` 时，沿用 pi 的两秒确认办法。路径仍需回执。未识别或没输完的斜杠命令可能留在输入框，corral 分不出是否执行。插话仍走原接口。
 - agy 和 pi 一样展开制表符。只有首个非空白字符是 `/` 时才允许没有回执，确认时限和普通发送、`--after` 的处理同 pi。`!` 开头仍是普通话。
 - pi 可能直接执行首个非空白字符为 `!` 或 `/` 的命令，不报输入事件。适配器声明这类正文，普通发送和 `--after` 写出后仍先等匹配的输入，路径等有回执的话照常确认。最多等 2 秒，`--timeout` 更短就按它。没等到只报已送出、无法确认，不重发。普通话缺回执仍报 `not_delivered`。
 - omp 保留制表符。命令会报 `input`，但可能没有 `before_agent_start`，所以普通发送和 `--after` 沿用 pi 的确认办法。除 `!`、`/` 外，去掉开头空白后，单个或两个 `$` 后紧跟空格、制表符、换行或到此结束，也按命令处理。事件翻译和插话不变。
 
-### 读主会话（R71、R73、R74、R76、R77、R78，用户 12-27）
+### 读主会话（R71、R73、R74、R76、R77、R78、R80，用户 12-27）
 
 paddock 的聊天视图和终端用同一个 agent。只在调用 `corral transcript` 时读事件快照指向的主会话文件，不复制会话、不建索引、不写日志。沿用 `Adapter`，可选的 `transcript` 提供读取函数，缺省不支持。各家识别自己的记录、工具、结果和退回，公用层负责编号、输出、截断、游标、翻页、重置和错误。具体约定见 CONTRACT。
 
@@ -205,7 +206,7 @@ paddock 的聊天视图和终端用同一个 agent。只在调用 `corral transc
 | pi（R74 已接入） | 在 `~/.pi/agent/sessions` 各工作目录下按会话编号找 JSONL。取用户消息、助手块和用户命令 | 按 `toolCallId` 配对，只取 `durationMs`。认压缩、打断和重试后的最终错误 | 从末条沿 `parentId` 回到根，并行结果也逐条相连。`/tree` 写入分支摘要或下一条记录后才能看出退回。`/fork` 换文件，保留的对话已在新文件里 |
 | omp（R76 已接入） | 在 `~/.omp/agent/sessions` 按编号找 JSONL，读消息、插话、`!`、`$` 和技能命令 | 按 `toolCallId` 配对，结果的 `message.timestamp` 减 `tool_execution_start` 的 `startedAt`。开始记录可能紧挨着写在调用之前。`edit` 按每个文件带行号的 `diff` 数改动 | 末条有 `activeLeafId` 就从它指定的位置沿 `parentId` 回溯，跳过后台记录。整份重写用 `rename` 替换文件，inode 变化触发重置。游标只校验已读末尾 4096 字节，短会话原地改标题可能多重置一次 |
 | agy（R78 已接入） | 按主会话编号直接找 `transcript_full.jsonl`，钩子读的 `transcript.jsonl` 会截短正文。按模型一步里的思考、文字、调用次序编号 | 第 s 步的第 k 个调用（从 0 数）配第 s+k+1 步的 `GENERIC`。后台结果由 `SYSTEM_MESSAGE` 的会话编号和 `task-N` 追到第 N 步的运行记录，按原调用编号更新 | 逆序只保留比已见最小步号更小的记录，先排除退掉的行再配结果。即使这一页已满，也要检查新增记录和游标前一条的步号是否回退 |
-| canter（仅对照） | `events.jsonl` 按 `seq` 递增，取 `item.completed` 的 `userMessage`、`agentMessage` 和 `item.id`，毫秒换秒 | 被打断的模型片段有状态。公开约定不保证工具细节、思考或压缩记录 | 按轮处理追加的 `session.rewound`（仅 `rewindConversation:true`）和 `turn.retracted`，不看父指针 |
+| canter（R80 已接入） | 核对 `canter-session.json` 的 `sessionId` 后读 `transcriptPath`。按轮逆读，跳过增量，到轮首才知道审查标题和第一次开始的位置 | 按 `item.id` 配对，第一次开始定编号，最后一次开始计时，完成行定结果。后台更新跨轮追到原命令。思考只用 `durationMs` | 撤回跳过该轮，回退对话跳到 `beforeTurnId`，遇到上次回退的 `record.id` 还要应用那次回退。新撤回、回退对话触发重置 |
 
 agy 的 `edit_file` 按结果报告的增删数算，片段取调用参数。`write_file` 的结果无法区分新建和覆盖，只给写入内容。Codex 的 `FileChange` 只在成功时给行数和片段，避免 paddock 把失败的计划改动当作部分成功。
 

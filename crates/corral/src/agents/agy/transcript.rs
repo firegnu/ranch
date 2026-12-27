@@ -321,6 +321,7 @@ fn tool<'a>(call: &'a Value, result: Option<&'a Outcome>, active: bool, details:
                     .as_array()
                     .map_or(std::slice::from_ref(input), Vec::as_slice);
                 changes.extend(edits.iter().map(|e| Change {
+                    truncated: false,
                     file,
                     old: e["Target"].as_str(),
                     new: e["Replacement"].as_str(),
@@ -328,6 +329,7 @@ fn tool<'a>(call: &'a Value, result: Option<&'a Outcome>, active: bool, details:
             }
         } else if name == "write_file" && details {
             changes.push(Change {
+                truncated: false,
                 file,
                 old: None,
                 new: input["Content"].as_str(),

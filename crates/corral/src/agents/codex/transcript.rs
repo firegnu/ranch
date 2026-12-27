@@ -181,6 +181,7 @@ impl Record {
                             changes: edit
                                 .iter()
                                 .map(|edit| Change {
+                                    truncated: false,
                                     file,
                                     old: edit.old.as_deref(),
                                     new: edit.new.as_deref(),

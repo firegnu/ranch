@@ -337,12 +337,14 @@ impl<F: Format> Conversation<F> {
                 {
                     counts = edit.counts;
                     changes.push(Change {
+                        truncated: false,
                         file,
                         old: edit.old.as_deref(),
                         new: edit.new.as_deref(),
                     });
                 } else if name == "write" && part.status == "ok" {
                     changes.push(Change {
+                        truncated: false,
                         file,
                         old: None,
                         new: input["content"].as_str(),
