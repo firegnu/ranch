@@ -197,7 +197,7 @@ paddock 的聊天视图和终端用同一个 agent。只在调用 `corral transc
 | Claude Code（R71 已接入） | JSONL 中的用户、插话、命令和回复块，同一回复可分多行 | 按 `tool_use_id` 配对，思考只取时长，认压缩、打断和最终错误 | 新提问的父节点可指回旧位置，压缩用 `logicalParentUuid` 接回去。写完一块才看得见 |
 | Codex（R73 已接入） | 只从 `event_msg` 的 `item_completed` 取用户和助手的话。调用一开始就占一个编号，第一条完成记录沿用，后续条目和同次改的其他文件各有编号 | `response_item` 的调用和返回按 `call_id` 配对，完成条目按开始时间落在哪次调用里配对。思考只取时长，认压缩、打断和最终错误 | 退回后下一次提问换文件，触发重置。沿首行 `session_meta.history_base` 的 `thread_id` 找旧文件，只读到 `end_byte_offset`，可以连退多次。找不到或已压缩就到头 |
 | pi（R74 已接入） | 在 `~/.pi/agent/sessions` 各工作目录下按会话编号找 JSONL。取用户消息、助手块和用户命令 | 按 `toolCallId` 配对，只取 `durationMs`。认压缩、打断和重试后的最终错误 | 从末条沿 `parentId` 回到根，并行结果也逐条相连。`/tree` 写入分支摘要或下一条记录后才能看出退回。`/fork` 换文件，保留的对话已在新文件里 |
-| omp（R76 已接入） | 在 `~/.omp/agent/sessions` 按编号找 JSONL，读消息、插话、`!`、`$` 和技能命令 | 按 `toolCallId` 配对，结果的 `message.timestamp` 减 `tool_execution_start` 的 `startedAt`。开始记录可能紧挨着写在调用之前。按带行号的 `details.diff` 数改动 | 末条有 `activeLeafId` 就从它指定的位置沿 `parentId` 回溯，跳过后台记录。文件可能整份重写，游标校验已读的全部字节，跳过原地更新的定长标题 |
+| omp（R76 已接入） | 在 `~/.omp/agent/sessions` 按编号找 JSONL，读消息、插话、`!`、`$` 和技能命令 | 按 `toolCallId` 配对，结果的 `message.timestamp` 减 `tool_execution_start` 的 `startedAt`。开始记录可能紧挨着写在调用之前。按带行号的 `details.diff` 数改动 | 末条有 `activeLeafId` 就从它指定的位置沿 `parentId` 回溯，跳过后台记录。整份重写用 `rename` 替换文件，inode 变化触发重置。游标只校验已读末尾 4096 字节，短会话原地改标题可能多重置一次 |
 | canter（仅对照） | `events.jsonl` 按 `seq` 递增，取 `item.completed` 的 `userMessage`、`agentMessage` 和 `item.id`，毫秒换秒 | 被打断的模型片段有状态。公开约定不保证工具细节、思考或压缩记录 | 按轮处理追加的 `session.rewound`（仅 `rewindConversation:true`）和 `turn.retracted`，不看父指针 |
 
 ### 干活时显式插话（R57b，用户 11-09）

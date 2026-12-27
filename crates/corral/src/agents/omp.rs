@@ -5,9 +5,7 @@ use super::{Adapter, Launch};
 use crate::Result;
 use serde_json::{Value, json};
 use std::{
-    fs::File,
     io,
-    os::unix::fs::FileExt,
     path::{Path, PathBuf},
 };
 
@@ -55,17 +53,6 @@ impl Adapter for Omp {
         super::transcript::tree::locate(dir, snap, ".omp/agent/sessions", |e| {
             e["ev"] == "agent_end" && e["has_ui"] == true && e["event"]["willContinue"] != true
         })
-    }
-    fn transcript_check_start(&self, file: &File, end: u64) -> io::Result<u64> {
-        // A rewrite can leave the tail intact. Only the fixed title is mutable in place.
-        let mut title = [0; 256];
-        if end >= 256 {
-            file.read_exact_at(&mut title, 0)?;
-            if title.iter().position(|&b| b == b'\n') == Some(255) {
-                return Ok(256);
-            }
-        }
-        Ok(0)
     }
     /// omp also reports its sub-sessions; only the main session, the one with a UI, is the agent's.
     fn raw_ignored(&self, event: &Value) -> bool {

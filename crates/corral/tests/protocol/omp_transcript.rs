@@ -1,6 +1,6 @@
 use super::{Lab, detail, error, page};
 use serde_json::{Value, json};
-use std::{fs, io::Write, os::unix::fs::FileExt};
+use std::{fs, io::Write, os::unix::fs::FileExt, path::PathBuf};
 
 fn event(lab: &Lab, session: &str, ev: &str) {
     let instance = &lab.json(&["status", "lab/main"])["instance"];
@@ -20,10 +20,14 @@ fn start() -> Lab {
     lab
 }
 
-fn file(lab: &Lab, session: &str) -> fs::File {
+fn session_path(lab: &Lab, session: &str) -> PathBuf {
     let dir = lab.root.path().join(".omp/agent/sessions/--elsewhere--");
     fs::create_dir_all(&dir).unwrap();
-    let mut f = fs::File::create(dir.join(format!("2024-01-01_{session}.jsonl"))).unwrap();
+    dir.join(format!("2024-01-01_{session}.jsonl"))
+}
+
+fn file(lab: &Lab, session: &str) -> fs::File {
+    let mut f = fs::File::create(session_path(lab, session)).unwrap();
     writeln!(f, "{:255}", json!({"type":"title","title":"a"}).to_string()).unwrap();
     writeln!(f, "{}", json!({"type":"session","id":session})).unwrap();
     f
@@ -85,7 +89,9 @@ fn missing_empty_and_switched_sessions() {
 fn background_entries_keep_the_leaf_and_only_real_rewinds_reset() {
     let lab = start();
     let mut f = file(&lab, "s");
-    writeln!(f, "{}", user("a", "", "first")).unwrap();
+    // Keep the editable title outside the cursor's 4096-byte tail.
+    let first = "first".repeat(1000);
+    writeln!(f, "{}", user("a", "", &first)).unwrap();
     let p = page(&lab, &[]);
     let reply = row(
         "b",
@@ -114,7 +120,11 @@ fn background_entries_keep_the_leaf_and_only_real_rewinds_reset() {
     let mut p = before(&lab, &old);
     assert_eq!(p["reset"], true);
     assert_eq!(p["items"][0]["text"], "new");
-    for (key, value) in [("kind", "other"), ("text", "reply"), ("text", "first")] {
+    for (key, value) in [
+        ("kind", "other"),
+        ("text", "reply"),
+        ("text", first.as_str()),
+    ] {
         p = before(&lab, &p);
         assert_eq!(p["reset"], false);
         assert_eq!(p["items"][0][key], value);
@@ -131,19 +141,19 @@ fn background_entries_keep_the_leaf_and_only_real_rewinds_reset() {
 #[test]
 fn rewrite_invalidates_cursors_even_when_the_tail_is_unchanged() {
     let lab = start();
-    let write = |text| {
-        let mut f = file(&lab, "s");
-        writeln!(
-            f,
-            "{}\n{}",
-            user("a", "", text),
-            user("b", "a", &"x".repeat(5000))
-        )
-        .unwrap();
-    };
-    write("old");
+    let path = session_path(&lab, "s");
+    let tmp = path.with_extension("tmp");
+    writeln!(
+        file(&lab, "s"),
+        "{}\n{}",
+        user("a", "", "old"),
+        user("b", "a", &"x".repeat(5000))
+    )
+    .unwrap();
     let p = page(&lab, &["--limit", "1"]);
-    write("new");
+    let new = fs::read_to_string(&path).unwrap().replace("old", "new");
+    fs::write(&tmp, new).unwrap();
+    fs::rename(tmp, path).unwrap();
     let reset = after(&lab, &p);
     assert_eq!(reset["reset"], true);
     assert_eq!(reset["items"].as_array().unwrap().len(), 2);
