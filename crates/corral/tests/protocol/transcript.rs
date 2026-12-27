@@ -1,4 +1,6 @@
 use super::Lab;
+#[path = "agy_transcript.rs"]
+mod agy;
 #[path = "codex_transcript.rs"]
 mod codex;
 #[path = "omp_transcript.rs"]

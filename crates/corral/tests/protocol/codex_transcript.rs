@@ -386,3 +386,19 @@ fn two_rewinds_keep_only_each_history_prefix_across_dates() {
     assert_eq!(short["items"], json!([items[1], items[2]]));
     assert!(short["before"].is_null());
 }
+
+#[test]
+fn failed_file_change_has_no_applied_lines_or_fragments() {
+    let (lab, mut file) = session();
+    let failed = completed(
+        2,
+        3,
+        json!({"type":"FileChange","status":"failed",
+        "changes":{"a":{"type":"add","content":"proposed\n"}}}),
+    );
+    writeln!(file, "{}\n{failed}", call(1, "a", "edit()")).unwrap();
+    let item = &page(&lab, &[])["items"][0];
+    assert_eq!(item["status"], "failed");
+    assert!(item["added"].is_null() && item["removed"].is_null());
+    assert!(detail(&lab, item)["changes"].is_null());
+}

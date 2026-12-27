@@ -30,10 +30,7 @@ impl Adapter for Pi {
         true
     }
     fn prompt_format(&self) -> Option<PromptFormat> {
-        Some(PromptFormat {
-            sent: |s| s.contains('\t').then(|| s.replace('\t', "    ")),
-            received: |_| None,
-        })
+        Some(PromptFormat::EXPAND_TABS)
     }
     fn input_event_optional(&self, text: &str, _steer: bool) -> bool {
         text.trim_start().starts_with(['!', '/'])

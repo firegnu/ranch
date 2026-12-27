@@ -1,11 +1,13 @@
 //! agy (Google Antigravity's command-line agent). New in ranch (R8); the research is in
 //! `docs/调研/R5-agy与amp接入、全局安装和读屏兜底.md`, what real runs showed in
 //! `docs/任务/R8-接入agy.md`.
-use super::{Adapter, Global, Launch, Trust};
+use super::{Adapter, Global, Launch, PromptFormat, Trust};
 use crate::Result;
 use crate::screen::Rule;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+
+mod transcript;
 
 pub struct Agy;
 impl Adapter for Agy {
@@ -27,6 +29,18 @@ impl Adapter for Agy {
     /// session start is lost (R13).
     fn adopts_session(&self) -> bool {
         true
+    }
+    fn prompt_format(&self) -> Option<PromptFormat> {
+        Some(PromptFormat::EXPAND_TABS)
+    }
+    fn input_event_optional(&self, text: &str, _steer: bool) -> bool {
+        text.trim_start().starts_with('/')
+    }
+    fn transcript(&self) -> Option<crate::transcript::Reader> {
+        Some(transcript::read)
+    }
+    fn locate_transcript(&self, dir: &Path, snap: &Value) -> std::io::Result<Option<PathBuf>> {
+        transcript::locate(dir, snap)
     }
     /// agy asks to trust every directory it has not trusted itself, even under a trusted one.
     fn trust(&self) -> Option<Trust> {
