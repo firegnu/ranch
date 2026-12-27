@@ -14,7 +14,7 @@ use std::{
 };
 
 pub(crate) type Reader = fn(&File, &Value, &mut Page) -> io::Result<()>;
-type Position = (u64, usize); // byte after the complete record, block within it
+type Position = (i64, usize); // byte after the complete record, block within it
 const LIST: usize = 64 * 1024;
 const DETAIL: usize = 256 * 1024;
 const PAGE: usize = 2 * 1024 * 1024 - 4096; // leave space for envelope and cursors
@@ -186,6 +186,7 @@ impl Cursor {
 
 pub(crate) struct Page<'a> {
     identity: &'a str,
+    file_base: i64,
     pub size: u64,
     pub end: u64,
     pub active: bool,
@@ -205,6 +206,12 @@ pub(crate) struct Page<'a> {
 }
 
 impl Page<'_> {
+    /// Place an older file's retained prefix immediately before this one.
+    /// Current-file offsets (including the polling checkpoint) stay unchanged.
+    pub fn previous_file(&mut self, len: u64) {
+        self.file_base -= len as i64;
+    }
+
     pub fn rewind(&mut self, offset: u64) -> bool {
         self.reset = self.checkpoint.is_some_and(|c| offset > c);
         self.reset
@@ -222,7 +229,8 @@ impl Page<'_> {
 
     /// Return false once the caller has everything it needs. An update
     /// to a previous item uses that item's original position and id.
-    pub fn push(&mut self, pos: Position, at: f64, changed: bool, item: Item<'_>) -> bool {
+    pub fn push(&mut self, pos: (u64, usize), at: f64, changed: bool, item: Item<'_>) -> bool {
+        let pos = (self.file_base + pos.0 as i64, pos.1);
         if self.before.is_some_and(|p| pos >= p) {
             return true;
         }
@@ -230,7 +238,11 @@ impl Page<'_> {
             self.older = true;
             return false;
         }
-        if self.since.is_some_and(|s| pos.0 <= s && !changed) {
+        // Previous prefixes are immutable. Only offsets within the current
+        // file can signal updates past this checkpoint.
+        if let Some(since) = self.since
+            && (self.file_base < 0 || pos.0 <= since as i64 && !changed)
+        {
             self.older = true;
             return true;
         }
@@ -360,6 +372,7 @@ pub(crate) fn query(
             .map(|c| resume.map_or(c.point, |r| r.0));
         let mut page = Page {
             identity: &identity,
+            file_base: 0,
             size,
             end: point.len,
             active: point.active,

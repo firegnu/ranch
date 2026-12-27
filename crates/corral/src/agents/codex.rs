@@ -4,6 +4,8 @@ use super::{Adapter, Launch};
 use crate::Result;
 use serde_json::{Value, json};
 
+mod transcript;
+
 pub struct Codex;
 impl Adapter for Codex {
     fn kind(&self) -> &'static str {
@@ -51,6 +53,9 @@ impl Adapter for Codex {
     }
     fn keep_first_transcript(&self) -> bool {
         true
+    }
+    fn transcript(&self) -> Option<crate::transcript::Reader> {
+        Some(transcript::read)
     }
     fn transcript_failure(&self, snapshot: &Value) -> Option<Value> {
         use std::io::{BufRead, BufReader, Read, Seek};

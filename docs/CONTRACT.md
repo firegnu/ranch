@@ -4,9 +4,9 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
-## `corral transcript`（R71）
+## `corral transcript`（R71、R73）
 
-`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false}`。`transcript` 表示这一家接了读会话，目前只有 Claude Code。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
+`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false}`。`transcript` 表示这一家接了读会话，目前有 Claude Code 和 Codex。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
 
 以下命令只读主会话，在 agent 所在机器上运行，本地和经 ssh 调用一样。成功时退出码 0，标准输出一行 JSON。只在查询时读取，不另存会话，不记正文到日志。原文、命令、参数和输出可能含私人信息。
 
@@ -41,7 +41,7 @@ corral transcript NAME --item ID
 
 | `kind` | 其余字段 |
 | --- | --- |
-| `user`、`assistant` | `text` 原文、`truncated`。用户插话也算 `user`，粘贴内容只去掉外包标签和 Claude Code 随标签加的换行。`user` 另给 `images` 张数，不返回图片内容 |
+| `user`、`assistant` | `text` 原文、`truncated`。用户插话也算 `user`，粘贴内容只去掉外包标签和 Claude Code 随标签加的换行。Codex 的异步提问回复仅在整段标签和 JSON 数组都符合格式时提取 `answer`，多项按顺序换行连接，其他原文照给。`user` 另给 `images` 张数，不返回图片内容 |
 | `thinking` | `seconds` 为思考秒数，不知道为 `null`，不给正文 |
 | `tool` | `tool` 为原名。`action` 为 `read`、`edit`、`run`、`agent`、`other`。`target` 是路径、命令或 `null`，`truncated` 表示是否截短。`status` 为 `running`、`ok`、`failed`（含拒绝）、`unknown`（一轮已结束但没结果）。有结果才给耗时 `seconds`，否则为 `null`。`added`、`removed` 是改文件增删的行数，算不出或不属 `edit`（包括用命令改文件）时为 `null` |
 | `command` | `source` 为 `shell`（用户的 `!` 命令）或 `slash`（`/` 命令）。`text` 不带标签和 `!`，保留斜杠和参数，另有 `truncated`。输出合在同一条的细节里 |
@@ -58,7 +58,9 @@ corral transcript NAME --item ID
 
 - 不支持读会话退出 9、`unsupported`。会话文件读不了退出 1、`transcript_unreadable`。编号不在当前会话退出 1、`item_not_found`。游标格式错误、参数冲突或条数越界退出 1、`usage`。agent 不在运行照旧退出 2、`not_found`。
 - Claude Code 一段文字说完才写入，退回要到下一句写入才看得出。工具用时包含等批准的时间。子 agent 自己的会话不在里面。记录格式由各家内部使用，升级后可能需要跟着适配。
-- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code 也能读，不用换 helper。
+- Codex 在工具刚开始时给调用名，能直接读出命令就给 `target`，否则为 `null`。第一条完成记录沿用调用编号，可能变成具体命令或文件。其余条目各有编号，一次改几个文件就分几条。调用已返回但还没有完成记录时先给调用本身的结果，后台命令晚到仍按原编号更新。用时取条目的起止时间，是否含等批准的时间未验证。
+- Codex 能读用户的 `!` 命令，读不到 `/` 命令。更新文件时 `old`、`new` 只含记录里的改动片段。退回后下一次提问才换文件，仍能翻到旧文件中保留的部分。旧文件缺失、已压缩或很旧的会话没有相应记录时，只能翻到能读的地方。
+- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code 和 Codex 也能读，不用换 helper。
 
 ## `corral quota`（R68）
 
