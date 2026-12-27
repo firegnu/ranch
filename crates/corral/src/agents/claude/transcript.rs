@@ -521,6 +521,7 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
                     source,
                     text: &unpaste(&cmd),
                     output: output.as_ref().map(|(_, s)| s.as_str()),
+                    truncated: false,
                 };
                 if !page.push(pos, at, changed, item) {
                     break;

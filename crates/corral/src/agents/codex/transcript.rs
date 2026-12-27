@@ -1,6 +1,6 @@
 //! Read Codex rollouts backwards. Messages come only from completed items.
 //! A response call gets a position immediately, even if its work finishes later.
-use super::super::transcript::{Rows, timestamp};
+use super::super::transcript::{Edit, Rows, timestamp};
 use crate::transcript::{Change, Item, Page};
 use regex::Regex;
 use serde_json::Value;
@@ -143,6 +143,7 @@ impl Record {
                         source: "shell",
                         text: cmd.as_deref().unwrap_or(""),
                         output,
+                        truncated: false,
                     }
                 } else {
                     Item::Tool {
@@ -162,7 +163,7 @@ impl Record {
             "FileChange" => {
                 if let Some(files) = item["changes"].as_object().filter(|m| !m.is_empty()) {
                     for (i, (file, change)) in files.iter().enumerate().rev() {
-                        let edit = Edit::parse(change, page.details());
+                        let edit = edit(change, page.details());
                         let tool = Item::Tool {
                             name: kind,
                             action: "edit",
@@ -227,65 +228,27 @@ impl Record {
     }
 }
 
-#[derive(Default)]
-struct Edit {
-    counts: Option<(usize, usize)>,
-    old: Option<String>,
-    new: Option<String>,
-}
-
-impl Edit {
-    fn parse(change: &Value, details: bool) -> Self {
-        if let Some(content) = change["content"].as_str() {
-            let n = content.lines().count();
-            return if change["type"] == "delete" {
-                Self {
-                    counts: Some((0, n)),
-                    old: details.then(|| content.to_owned()),
-                    new: None,
-                }
-            } else {
-                Self {
-                    counts: Some((n, 0)),
-                    old: None,
-                    new: details.then(|| content.to_owned()),
-                }
-            };
-        }
-        let Some(diff) = change["unified_diff"].as_str() else {
-            return Self::default();
+fn edit(change: &Value, details: bool) -> Edit {
+    if let Some(content) = change["content"].as_str() {
+        let n = content.lines().count();
+        return if change["type"] == "delete" {
+            Edit {
+                counts: Some((0, n)),
+                old: details.then(|| content.to_owned()),
+                new: None,
+            }
+        } else {
+            Edit {
+                counts: Some((n, 0)),
+                old: None,
+                new: details.then(|| content.to_owned()),
+            }
         };
-        let (mut old, mut new) = (details.then(String::new), details.then(String::new));
-        let (mut added, mut removed) = (0, 0);
-        // File headers are outside hunks. Inside a hunk even "---" is a removal.
-        for line in diff
-            .split_inclusive('\n')
-            .skip_while(|s| !s.starts_with("@@"))
-        {
-            let prefix = line.as_bytes()[0];
-            match prefix {
-                b'+' => added += 1,
-                b'-' => removed += 1,
-                b' ' => {}
-                _ => continue,
-            }
-            if prefix != b'+'
-                && let Some(old) = &mut old
-            {
-                old.push_str(&line[1..]);
-            }
-            if prefix != b'-'
-                && let Some(new) = &mut new
-            {
-                new.push_str(&line[1..]);
-            }
-        }
-        Self {
-            counts: Some((added, removed)),
-            old,
-            new,
-        }
     }
+    let Some(diff) = change["unified_diff"].as_str() else {
+        return Edit::default();
+    };
+    Edit::unified(diff, details)
 }
 
 #[derive(Default)]

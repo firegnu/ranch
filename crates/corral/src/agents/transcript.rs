@@ -39,7 +39,7 @@ pub(super) fn bounded_tail(path: &std::path::Path, limit: u64) -> Option<(File, 
     Some((file, bytes))
 }
 
-/// Claude and Codex write UTC ISO timestamps with milliseconds. Reject other formats and invalid dates.
+/// UTC ISO timestamps with milliseconds. Reject other formats and invalid dates.
 pub(super) fn timestamp(text: &str) -> Option<f64> {
     if text.len() != 24
         || !text.is_ascii()
@@ -79,6 +79,48 @@ pub(super) fn timestamp(text: &str) -> Option<f64> {
         return None;
     }
     Some(seconds as f64 + f64::from(number(20, 23)?) / 1000.0)
+}
+
+#[derive(Default)]
+pub(super) struct Edit {
+    pub counts: Option<(usize, usize)>,
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+
+impl Edit {
+    pub fn unified(diff: &str, details: bool) -> Self {
+        let (mut old, mut new) = (details.then(String::new), details.then(String::new));
+        let (mut added, mut removed) = (0, 0);
+        // File headers are outside hunks. Inside a hunk even "---" is a removal.
+        for line in diff
+            .split_inclusive('\n')
+            .skip_while(|s| !s.starts_with("@@"))
+        {
+            let prefix = line.as_bytes()[0];
+            match prefix {
+                b'+' => added += 1,
+                b'-' => removed += 1,
+                b' ' => {}
+                _ => continue,
+            }
+            if prefix != b'+'
+                && let Some(old) = &mut old
+            {
+                old.push_str(&line[1..]);
+            }
+            if prefix != b'-'
+                && let Some(new) = &mut new
+            {
+                new.push_str(&line[1..]);
+            }
+        }
+        Self {
+            counts: Some((added, removed)),
+            old,
+            new,
+        }
+    }
 }
 
 /// Complete JSONL records in reverse order. Offsets include the newline, so a
