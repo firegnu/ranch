@@ -590,8 +590,26 @@ fn pi_send_still_reports_missing_ordinary_input() {
     assert_eq!(result["error"], "not_delivered");
 }
 
-fn pi_send_after(text: &str) -> Lab {
-    let lab = send_session("pi");
+#[test]
+fn omp_send_distinguishes_commands_from_missing_ordinary_input() {
+    let lab = send_session("omp");
+    for text in ["$HOME notes", "hello"] {
+        let out = lab.out(&["send", "lab/main", text, "--timeout", "0.1"]);
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"],
+            "not_delivered"
+        );
+    }
+    for text in ["  !echo hi", "  $ print(2)"] {
+        let sent = lab.json(&["send", "lab/main", text, "--timeout", "0.1"]);
+        assert_eq!(sent["ok"], true);
+        assert_eq!(sent["confirmed"], false);
+    }
+}
+
+fn send_after(kind: &str, text: &str) -> Lab {
+    let lab = send_session(kind);
     lab.json(&[
         "send",
         "lab/main",
@@ -618,7 +636,7 @@ fn finished_after(lab: &Lab) -> Value {
 
 #[test]
 fn pi_send_after_confirms_expanded_tabs() {
-    let lab = pi_send_after("/Users/example/file\tnotes");
+    let lab = send_after("pi", "/Users/example/file\tnotes");
     submit_after_write(&lab, "/Users/example/file    notes");
     let record = finished_after(&lab);
     assert_eq!(record["phase"], "confirmed", "{record}");
@@ -629,12 +647,14 @@ fn pi_send_after_confirms_expanded_tabs() {
 }
 
 #[test]
-fn pi_send_after_finishes_an_unconfirmed_command_as_sent() {
-    let lab = pi_send_after("/tree");
-    let sent = finished_after(&lab);
-    assert_eq!(sent["phase"], "sent", "{sent}");
-    assert_eq!(sent["result"], json!({"ok":true,"confirmed":false}));
-    assert!(sent["finished_at"].as_f64().unwrap() - sent["t0"].as_f64().unwrap() < 4.0);
+fn pi_and_omp_send_after_finish_an_unconfirmed_command_as_sent() {
+    for kind in ["pi", "omp"] {
+        let lab = send_after(kind, "/tree");
+        let sent = finished_after(&lab);
+        assert_eq!(sent["phase"], "sent", "{sent}");
+        assert_eq!(sent["result"], json!({"ok":true,"confirmed":false}));
+        assert!(sent["finished_at"].as_f64().unwrap() - sent["t0"].as_f64().unwrap() < 4.0);
+    }
 }
 
 #[test]

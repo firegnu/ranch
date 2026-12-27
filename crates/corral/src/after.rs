@@ -359,6 +359,7 @@ pub(crate) fn worker(path: &str) -> i32 {
             &meta["kind"],
             r["text"].as_str().unwrap(),
             r["timeout"].as_f64().unwrap(),
+            false,
         );
         r["worker"] = json!({"exe":exe,"pid":std::process::id()});
         state::write_durable(path, &r)?;

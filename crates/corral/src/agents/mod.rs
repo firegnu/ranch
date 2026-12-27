@@ -110,7 +110,7 @@ pub(crate) trait Adapter: Sync {
         None
     }
     /// The agent may handle this text locally without reporting an input event.
-    fn input_event_optional(&self, _text: &str) -> bool {
+    fn input_event_optional(&self, _text: &str, _steer: bool) -> bool {
         false
     }
     /// Send the first prompt through the PTY once the editor is ready, instead of argv.

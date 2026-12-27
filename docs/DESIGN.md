@@ -176,7 +176,7 @@ pen 解析到 OSC 10/11 的单色查询时，若此刻没有 writer（没有客�
   - 实现：R56b corral 本体、R56c pony 和派活表、技能，见方案第 14 节。
   - 回答请求（R58）：`interaction.request` 兼容新增主会话最前面的请求编号、种类和批准内容；存在子 agent 请求时不给该字段。`corral answer NAME --instance INSTANCE --request ID` 配合 `--option LABEL`、`--text TEXT`、`--allow-once` 或 `--approve-plan`，只走适配器可选的 `answer_api`。pen 核对实例、暂停、最近人工输入和最前面的请求，适配器核对公开会话文件与主会话，再向公开 requests 接口发送 `clientName:corral`。请求在有界线程执行，升级等待线程收回；不按键、不自动重发。成功、alreadyResolved、明确拒绝和结果不明分别返回，详见 CONTRACT。
 
-### 送达确认（R72、R75，用户 12-27）
+### 送达确认（R72、R75、R76，用户 12-27）
 
 Claude Code 把每个制表符换成四个空格，还会给整段粘贴加标签和换行。适配器给出比对用的正文。普通发送和 `--after` 按展开制表符后的文字给 pen 记摘要，终端仍写原文。确认时保留原有的输入摘要匹配，再用最新输入去掉粘贴包装后的正文区分整段送达和混入草稿。读会话也用同一套去包装规则。
 
@@ -184,8 +184,9 @@ Claude Code 把每个制表符换成四个空格，还会给整段粘贴加标�
 
 - pi 的输入框也把每个制表符换成四个空格，但不给长话包标签。适配器沿用同一套摘要和来源比对，终端仍写原文。
 - pi 可能直接执行首个非空白字符为 `!` 或 `/` 的命令，不报输入事件。适配器声明这类正文，普通发送和 `--after` 写出后仍先等匹配的输入，路径等有回执的话照常确认。最多等 2 秒，`--timeout` 更短就按它。没等到只报已送出、无法确认，不重发。普通话缺回执仍报 `not_delivered`。
+- omp 保留制表符。命令会报 `input`，但可能没有 `before_agent_start`，所以普通发送和 `--after` 沿用 pi 的确认办法。除 `!`、`/` 外，去掉开头空白后，单个或两个 `$` 后紧跟空格、制表符、换行或到此结束，也按命令处理。事件翻译和插话不变。
 
-### 读主会话（R71、R73、R74，用户 12-27）
+### 读主会话（R71、R73、R74、R76，用户 12-27）
 
 paddock 的聊天视图和终端用同一个 agent。只在调用 `corral transcript` 时读事件快照指向的主会话文件，不复制会话、不建索引、不写日志。沿用 `Adapter`，可选的 `transcript` 提供读取函数，缺省不支持。各家识别自己的记录、工具、结果和退回，公用层负责编号、输出、截断、游标、翻页、重置和错误。具体约定见 CONTRACT。
 
@@ -196,6 +197,7 @@ paddock 的聊天视图和终端用同一个 agent。只在调用 `corral transc
 | Claude Code（R71 已接入） | JSONL 中的用户、插话、命令和回复块，同一回复可分多行 | 按 `tool_use_id` 配对，思考只取时长，认压缩、打断和最终错误 | 新提问的父节点可指回旧位置，压缩用 `logicalParentUuid` 接回去。写完一块才看得见 |
 | Codex（R73 已接入） | 只从 `event_msg` 的 `item_completed` 取用户和助手的话。调用一开始就占一个编号，第一条完成记录沿用，后续条目和同次改的其他文件各有编号 | `response_item` 的调用和返回按 `call_id` 配对，完成条目按开始时间落在哪次调用里配对。思考只取时长，认压缩、打断和最终错误 | 退回后下一次提问换文件，触发重置。沿首行 `session_meta.history_base` 的 `thread_id` 找旧文件，只读到 `end_byte_offset`，可以连退多次。找不到或已压缩就到头 |
 | pi（R74 已接入） | 在 `~/.pi/agent/sessions` 各工作目录下按会话编号找 JSONL。取用户消息、助手块和用户命令 | 按 `toolCallId` 配对，只取 `durationMs`。认压缩、打断和重试后的最终错误 | 从末条沿 `parentId` 回到根，并行结果也逐条相连。`/tree` 写入分支摘要或下一条记录后才能看出退回。`/fork` 换文件，保留的对话已在新文件里 |
+| omp（R76 已接入） | 在 `~/.omp/agent/sessions` 按编号找 JSONL，读消息、插话、`!`、`$` 和技能命令 | 按 `toolCallId` 配对，结果的 `message.timestamp` 减 `tool_execution_start` 的 `startedAt`。开始记录可能紧挨着写在调用之前。按带行号的 `details.diff` 数改动 | 末条有 `activeLeafId` 就从它指定的位置沿 `parentId` 回溯，跳过后台记录。整份重写用 `rename` 替换文件，inode 变化触发重置。游标只校验已读末尾 4096 字节，短会话原地改标题可能多重置一次 |
 | canter（仅对照） | `events.jsonl` 按 `seq` 递增，取 `item.completed` 的 `userMessage`、`agentMessage` 和 `item.id`，毫秒换秒 | 被打断的模型片段有状态。公开约定不保证工具细节、思考或压缩记录 | 按轮处理追加的 `session.rewound`（仅 `rewindConversation:true`）和 `turn.retracted`，不看父指针 |
 
 ### 干活时显式插话（R57b，用户 11-09）

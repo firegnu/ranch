@@ -1,6 +1,8 @@
 use super::Lab;
 #[path = "codex_transcript.rs"]
 mod codex;
+#[path = "omp_transcript.rs"]
+mod omp;
 #[path = "pi_transcript.rs"]
 mod pi;
 use serde_json::{Value, json};

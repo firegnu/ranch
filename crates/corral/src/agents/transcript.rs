@@ -1,4 +1,5 @@
 //! Bounded reads of the main session's JSONL transcript (R24, R63).
+pub(super) mod tree;
 use serde_json::Value;
 use std::{
     fs::File,
@@ -90,14 +91,18 @@ pub(super) struct Edit {
 
 impl Edit {
     pub fn unified(diff: &str, details: bool) -> Self {
-        let (mut old, mut new) = (details.then(String::new), details.then(String::new));
-        let (mut added, mut removed) = (0, 0);
         // File headers are outside hunks. Inside a hunk even "---" is a removal.
-        for line in diff
+        let lines = diff
             .split_inclusive('\n')
             .skip_while(|s| !s.starts_with("@@"))
-        {
-            let prefix = line.as_bytes()[0];
+            .filter_map(|line| Some((line.as_bytes()[0], line.get(1..)?)));
+        Self::from_lines(lines, details)
+    }
+
+    pub fn from_lines<'a>(lines: impl Iterator<Item = (u8, &'a str)>, details: bool) -> Self {
+        let (mut old, mut new) = (details.then(String::new), details.then(String::new));
+        let (mut added, mut removed) = (0, 0);
+        for (prefix, line) in lines {
             match prefix {
                 b'+' => added += 1,
                 b'-' => removed += 1,
@@ -107,12 +112,12 @@ impl Edit {
             if prefix != b'+'
                 && let Some(old) = &mut old
             {
-                old.push_str(&line[1..]);
+                old.push_str(line);
             }
             if prefix != b'-'
                 && let Some(new) = &mut new
             {
-                new.push_str(&line[1..]);
+                new.push_str(line);
             }
         }
         Self {

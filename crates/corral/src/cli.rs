@@ -289,9 +289,14 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
     })
 }
 /// A short wait when the input event is optional. None keeps the caller's normal policy.
-pub(crate) fn optional_confirmation_timeout(kind: &Value, text: &str, timeout: f64) -> Option<f64> {
+pub(crate) fn optional_confirmation_timeout(
+    kind: &Value,
+    text: &str,
+    timeout: f64,
+    steer: bool,
+) -> Option<f64> {
     agents::find(kind.as_str()?)?
-        .input_event_optional(text)
+        .input_event_optional(text, steer)
         .then_some(timeout.clamp(0.0, 2.0))
 }
 fn deliver(
@@ -352,7 +357,7 @@ fn deliver(
             json!({"ok":true,"name":name,"instance":st.public["instance"],"request_id":request_id,"confirmed":false}),
         );
     }
-    let optional_timeout = optional_confirmation_timeout(&st.public["kind"], text, timeout);
+    let optional_timeout = optional_confirmation_timeout(&st.public["kind"], text, timeout, steer);
     let deadline = now() + optional_timeout.unwrap_or(timeout);
     loop {
         if let Some(mut result) =

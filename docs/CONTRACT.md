@@ -4,9 +4,9 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
-## `corral transcript`（R71、R73、R74）
+## `corral transcript`（R71、R73、R74、R76）
 
-`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false,"steer":true}`。`transcript` 表示这一家接了读会话，目前有 Claude Code、Codex 和 pi。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
+`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false,"steer":true}`。`transcript` 表示这一家接了读会话，目前有 Claude Code、Codex、pi 和 omp。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
 
 `supports.steer`（R75）是布尔值。这一家支持干活时插话且 pen 报 `capabilities.steer:1` 时为 `true`，目前有 Claude Code、Codex、omp 和 canter。pi、agy、Kimi、amp 和未知种类为 `false`。这个字段不判断此刻能否送入。旧 pen 可能有插话接口但还没接 canter 的公开 input 接口，这时 canter 也会给 `true`，真正插话仍可能报 9 `unsupported_steer`。调用方照旧处理退出码 9，遇到没有该字段的旧版命令也沿用原处理。
 
@@ -46,7 +46,7 @@ corral transcript NAME --item ID
 | `user`、`assistant` | `text` 原文、`truncated`。用户插话也算 `user`，粘贴内容只去掉外包标签和 Claude Code 随标签加的换行。Codex 的异步提问回复仅在整段标签和 JSON 数组都符合格式时提取 `answer`，多项按顺序换行连接，其他原文照给。`user` 另给 `images` 张数，不返回图片内容 |
 | `thinking` | `seconds` 为思考秒数，不知道为 `null`，不给正文 |
 | `tool` | `tool` 为原名。`action` 为 `read`、`edit`、`run`、`agent`、`other`。`target` 是路径、命令或 `null`，`truncated` 表示是否截短。`status` 为 `running`、`ok`、`failed`（含拒绝）、`unknown`（一轮已结束但没结果）。有结果才给耗时 `seconds`，否则为 `null`。`added`、`removed` 是改文件增删的行数，算不出或不属 `edit`（包括用命令改文件）时为 `null` |
-| `command` | `source` 为 `shell`（用户的 `!` 命令）或 `slash`（`/` 命令）。`text` 不带标签和 `!`，保留斜杠和参数，另有 `truncated`。输出合在同一条的细节里 |
+| `command` | `source` 为 `shell`（用户的 `!` 命令和 omp 的 `$` 命令）或 `slash`（`/` 命令）。`text` 不带标签和命令前缀 `!`、`$`，保留斜杠和参数，另有 `truncated`。输出合在同一条的细节里 |
 | `event` | `event` 为 `compacted`、`interrupted`、`error`。出错的 `text` 给原因，其他为 `null` |
 | `other` | 不认识的会话内容，`text` 为 `null`。无关的内部行、坏行跳过，末尾没写完的一行留到下次 |
 
@@ -65,7 +65,10 @@ corral transcript NAME --item ID
 - pi 刚启动或刚 `/new` 时已有会话编号，列表为空。发出第一句、文件出现后，用之前的游标查询会收到一次 `reset:true`。只在默认目录 `~/.pi/agent/sessions` 下按编号找文件。会话放在别处或用了 `--no-session`，跑完一轮仍找不到就报 `transcript_unreadable`。
 - pi 的并行工具要等最慢的跑完才一起更新，各自的用时取自 `durationMs`。旧记录可能没有工具用时，思考也没有用时，均给 `null`。`edit` 和 Codex 一样只给改动片段。`write` 整个写入文件，只给新内容，`old`、`added`、`removed` 都为 `null`。
 - pi 能还原 `/skill:名字 参数`，提示词模板只看得到展开后的全文。`/tree`、`/compact` 等命令本身没有记录。退回要等分支摘要或下一条记录写入才看得出。自动重试中的失败不显示，只有这一轮结束后仍未恢复的最后一次失败才给 `error`。
-- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code、Codex 和 pi 也能读，不用换 helper。
+- omp 只在 `~/.omp/agent/sessions` 下按编号找文件。新会话没有对话时给空列表，跑完一轮仍找不到文件才报 `transcript_unreadable`。退回要等下一条记录写入才看得出。`/new`、`/fork` 换会话。自动压缩、自动重试等可能重写文件，导致额外一次 `reset:true`，条目的 `id` 也可能变。
+- omp 并行工具一起返回，各自的用时按实际起止时间算，缺记录给 `null`。思考没有用时。`edit` 按结果中的差异数行，片段去掉行号。`write` 和 pi 一样只给新内容，不给行数。写到 `xd://` 算 `other`，没有文件改动。
+- omp 读到插话时才写入，`at` 是读到的时刻。插话可能让命令转到后台，这时工具先显示完成，真正跑完另有一条 `other`。能还原 `/skill:名字 参数`，看不到 `/new`、`/compact` 等命令本身。打断、压缩和重试后的最终错误与 pi 相同。
+- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code、Codex、pi 和 omp 也能读，不用换 helper。
 
 ## `corral quota`（R68）
 
@@ -219,11 +222,13 @@ omp 19.8.14 决定自动重试时会给扩展发 `willContinue:true`，这种事
 
 这是兼容新增，paddock 在自己的任务里接。把 `started_by` 的 `name` 和 `instance` 一起与 `ls` 对照，两者都相同表示开它的那个 agent 还在跑，同名但 instance 不同表示已重开，名字不在表示已停止。旧版 CLI 没有这个字段，按 `null` 处理。
 
-## 给 pi 送话（R75）
+## 给 pi、omp 送话（R75、R76）
 
 `corral send` 给 pi 送话时，终端仍写原文。比对输入事件时，每个制表符按四个空格计算，匹配后照常确认，`last_input_source` 为 `send`。
 
 首个非空白字符为 `!` 或 `/` 时，pi 可能直接执行命令，不报输入事件。写出后最多等 2 秒，`--timeout` 更短就按它。路径或不认识的斜杠命令等有匹配输入的照常报 `confirmed:true`。没有匹配输入时退出 0，返回 `ok:true,confirmed:false`，带 `name`、`instance`、`request_id` 和 `message`。这只表示已送出，无法确认执行，不要重发。写入后遇到暂停仍优先报 `paused:true`，写入失败和发送前的拒绝照旧。普通话没有匹配输入仍报 3 `not_delivered`。
+
+omp 按原文比对制表符。普通发送和 `send --after` 对 `!`、`/` 开头的命令沿用上面的确认规则。去掉开头空白后，`$` 或 `$$` 后面紧跟空格、制表符、换行或到此为止，也按命令处理。`$5`、`$HOME`、`${HOME}` 等仍按普通话处理，缺回执报 3 `not_delivered`。插话不变。
 
 `send --after` 同样比对和等待，命令没有匹配输入时，`corral after` 的最终记录为 `phase:"sent"`、`result:{"ok":true,"confirmed":false}`。paddock 可显示「已送出，没法确认」。换用新版命令即可，已开的 agent 不用重开。
 
