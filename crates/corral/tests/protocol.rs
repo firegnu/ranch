@@ -482,9 +482,35 @@ fn attachments_share_one_writer_and_transfer_ownership_without_restarting() {
     lab.json(&["send", "lab/main", "forced", "--force"]);
 }
 
-fn claude_session() -> Lab {
+#[test]
+fn status_and_wait_report_working_steer_support_by_kind() {
+    for (kind, expected) in [
+        ("claude", true),
+        ("codex", true),
+        ("omp", true),
+        ("canter", true),
+        ("pi", false),
+        ("agy", false),
+        ("kimi", false),
+        ("amp", false),
+        ("other", false),
+    ] {
+        let lab = Lab::new();
+        lab.recognized_as(kind);
+        let status = lab.json(&["status", "lab/main"]);
+        assert_eq!(status["capabilities"]["steer"], 1, "{kind}");
+        assert_eq!(status["supports"]["steer"], expected, "{kind}");
+        // Starting agents time out; unknown agents return immediately.
+        let out = lab.out(&["wait", "lab/main", "--timeout", "0"]);
+        let wait: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(matches!(out.status.code(), Some(0 | 4)), "{kind}: {wait}");
+        assert_eq!(wait["supports"]["steer"], expected, "{kind}: {wait}");
+    }
+}
+
+fn send_session(kind: &str) -> Lab {
     let lab = Lab::new();
-    lab.recognized();
+    lab.recognized_as(kind);
     lab.event(
         "SessionStart",
         json!({"session_id":"main","cwd":"/tmp","transcript_path":lab.root.path().join("session.jsonl")}),
@@ -500,8 +526,8 @@ fn submit_after_write(lab: &Lab, prompt: &str) {
     );
 }
 
-fn claude_send(text: &str, prompt: &str) -> (Lab, Value) {
-    let lab = claude_session();
+fn send_with_input(kind: &str, text: &str, prompt: &str) -> (Lab, Value) {
+    let lab = send_session(kind);
     let sent = std::thread::scope(|scope| {
         let sending = scope.spawn(|| lab.json(&["send", "lab/main", text, "--timeout", "2"]));
         submit_after_write(&lab, prompt);
@@ -515,10 +541,87 @@ fn pasted(text: &str) -> String {
 }
 
 #[test]
-fn claude_send_confirms_expanded_tabs() {
-    let (lab, sent) = claude_send("a\tbc\td", "a    bc    d");
+fn claude_and_pi_send_confirm_expanded_tabs() {
+    for kind in ["claude", "pi"] {
+        let (lab, sent) = send_with_input(kind, "a\tbc\td", "a    bc    d");
+        assert_eq!(sent["confirmed"], true);
+        assert_eq!(sent["merged_with_draft"], false);
+        assert_eq!(
+            lab.json(&["status", "lab/main"])["last_input_source"],
+            "send"
+        );
+    }
+}
+
+#[test]
+fn pi_send_prefers_a_matching_input_even_for_a_slash_prefix() {
+    let (_, sent) = send_with_input("pi", "/Users/example/file", "/Users/example/file");
     assert_eq!(sent["confirmed"], true);
-    assert_eq!(sent["merged_with_draft"], false);
+}
+
+#[test]
+fn pi_send_reports_commands_without_input_as_unconfirmed() {
+    let lab = send_session("pi");
+    for (text, id) in [("  !echo hi", "bang"), ("\t/session", "slash")] {
+        let start = Instant::now();
+        let sent = lab.json(&[
+            "send",
+            "lab/main",
+            text,
+            "--timeout",
+            "0.1",
+            "--request-id",
+            id,
+        ]);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert_eq!(sent["ok"], true);
+        assert_eq!(sent["confirmed"], false);
+        assert_eq!(sent["request_id"], id);
+        assert!(sent["message"].as_str().is_some_and(|m| !m.is_empty()));
+    }
+}
+
+#[test]
+fn pi_send_still_reports_missing_ordinary_input() {
+    let lab = send_session("pi");
+    let out = lab.out(&["send", "lab/main", "hello!", "--timeout", "0.1"]);
+    assert_eq!(out.status.code(), Some(3));
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["error"], "not_delivered");
+}
+
+fn pi_send_after(text: &str) -> Lab {
+    let lab = send_session("pi");
+    lab.json(&[
+        "send",
+        "lab/main",
+        text,
+        "--after",
+        "lab/main",
+        "--timeout",
+        "5",
+    ]);
+    lab
+}
+
+fn finished_after(lab: &Lab) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let record = &lab.json(&["after", "lab/main"])["records"][0];
+        if record["finished_at"].is_number() {
+            return record.clone();
+        }
+        assert!(Instant::now() < deadline, "{record}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn pi_send_after_confirms_expanded_tabs() {
+    let lab = pi_send_after("/Users/example/file\tnotes");
+    submit_after_write(&lab, "/Users/example/file    notes");
+    let record = finished_after(&lab);
+    assert_eq!(record["phase"], "confirmed", "{record}");
     assert_eq!(
         lab.json(&["status", "lab/main"])["last_input_source"],
         "send"
@@ -526,16 +629,25 @@ fn claude_send_confirms_expanded_tabs() {
 }
 
 #[test]
+fn pi_send_after_finishes_an_unconfirmed_command_as_sent() {
+    let lab = pi_send_after("/tree");
+    let sent = finished_after(&lab);
+    assert_eq!(sent["phase"], "sent", "{sent}");
+    assert_eq!(sent["result"], json!({"ok":true,"confirmed":false}));
+    assert!(sent["finished_at"].as_f64().unwrap() - sent["t0"].as_f64().unwrap() < 4.0);
+}
+
+#[test]
 fn claude_send_does_not_count_paste_markup_as_a_draft() {
     let text = "一行  \n".repeat(40);
-    let (_, sent) = claude_send(&text, &pasted(&text));
+    let (_, sent) = send_with_input("claude", &text, &pasted(&text));
     assert_eq!(sent["confirmed"], true);
     assert_eq!(sent["merged_with_draft"], false);
     for (text, prompt) in [
         ("甲\n\n乙", format!("草稿{}", pasted("甲\n\n乙"))),
         ("短话", "草稿短话".to_owned()),
     ] {
-        let (_, sent) = claude_send(text, &prompt);
+        let (_, sent) = send_with_input("claude", text, &prompt);
         assert_eq!(sent["merged_with_draft"], true);
     }
 }
@@ -543,7 +655,7 @@ fn claude_send_does_not_count_paste_markup_as_a_draft() {
 #[test]
 fn claude_send_confirms_paste_with_expanded_tabs() {
     let text = "a\tbc\td\n".repeat(40);
-    let (lab, sent) = claude_send(&text, &pasted(&"a    bc    d\n".repeat(40)));
+    let (lab, sent) = send_with_input("claude", &text, &pasted(&"a    bc    d\n".repeat(40)));
     assert_eq!(sent["confirmed"], true);
     assert_eq!(sent["merged_with_draft"], false);
     assert_eq!(
@@ -554,7 +666,7 @@ fn claude_send_confirms_paste_with_expanded_tabs() {
 
 #[test]
 fn claude_send_after_attributes_only_the_sent_paste_to_send() {
-    let lab = claude_session();
+    let lab = send_session("claude");
     let text = "开头\n\n结尾";
     let prompt = pasted(text);
     lab.json(&[

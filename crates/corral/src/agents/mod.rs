@@ -109,6 +109,10 @@ pub(crate) trait Adapter: Sync {
     fn prompt_format(&self) -> Option<PromptFormat> {
         None
     }
+    /// The agent may handle this text locally without reporting an input event.
+    fn input_event_optional(&self, _text: &str) -> bool {
+        false
+    }
     /// Send the first prompt through the PTY once the editor is ready, instead of argv.
     fn prompt_via_terminal(&self) -> bool {
         false

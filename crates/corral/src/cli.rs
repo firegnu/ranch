@@ -129,7 +129,9 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
     let adapter = agents::find(m["kind"].as_str().unwrap_or(""));
     public["supports"] = json!({
         "transcript": adapter.is_some_and(|a| a.transcript().is_some()),
-        "answer": st["capabilities"]["answer"] == 1 && adapter.is_some_and(|a| a.answer_api().is_some())
+        "answer": st["capabilities"]["answer"] == 1 && adapter.is_some_and(|a| a.answer_api().is_some()),
+        "steer": st["capabilities"]["steer"] == 1
+            && adapter.is_some_and(|a| a.steer_key().is_some() || a.steer_api().is_some())
     });
     if let Some(adapter) = adapter
         && !adapter.unsupported().is_empty()
@@ -286,6 +288,12 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
         pen: st,
     })
 }
+/// A short wait when the input event is optional. None keeps the caller's normal policy.
+pub(crate) fn optional_confirmation_timeout(kind: &Value, text: &str, timeout: f64) -> Option<f64> {
+    agents::find(kind.as_str()?)?
+        .input_event_optional(text)
+        .then_some(timeout.clamp(0.0, 2.0))
+}
 fn deliver(
     name: &str,
     text: &str,
@@ -344,7 +352,8 @@ fn deliver(
             json!({"ok":true,"name":name,"instance":st.public["instance"],"request_id":request_id,"confirmed":false}),
         );
     }
-    let deadline = now() + timeout;
+    let optional_timeout = optional_confirmation_timeout(&st.public["kind"], text, timeout);
+    let deadline = now() + optional_timeout.unwrap_or(timeout);
     loop {
         if let Some(mut result) =
             confirmation(name, text, st.public["instance"].as_str().unwrap_or(""), t0)?
@@ -360,6 +369,11 @@ fn deliver(
             {
                 return Ok(
                     json!({"ok":true,"name":name,"instance":pen["instance"],"request_id":request_id,"confirmed":false,"paused":true,"message":"accepted; the agent was paused before it read the input; not resending"}),
+                );
+            }
+            if optional_timeout.is_some() {
+                return Ok(
+                    json!({"ok":true,"name":name,"instance":st.public["instance"],"request_id":request_id,"confirmed":false,"message":"sent; unable to confirm delivery because this command may not report an input event"}),
                 );
             }
             return Err(

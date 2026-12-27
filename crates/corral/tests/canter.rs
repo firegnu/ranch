@@ -1735,11 +1735,13 @@ fn old_pen_without_watcher_information_is_unknown() {
         writeln!(
             socket,
             "{}",
-            json!({"ok":true,"proto":1,"instance":"old","started":1,"title":"canter"})
+            json!({"ok":true,"proto":1,"instance":"old","started":1,"title":"canter","capabilities":{"steer":0}})
         )
         .unwrap();
     });
-    assert_eq!(lab.status()["state"], "unknown");
+    let status = lab.status();
+    assert_eq!(status["state"], "unknown");
+    assert_eq!(status["supports"]["steer"], false);
     thread.join().unwrap();
     fs::remove_file(dir.join("sock")).unwrap();
 }

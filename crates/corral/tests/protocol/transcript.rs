@@ -417,7 +417,10 @@ fn support_and_empty_session() {
     lab.recognized();
     let st = lab.json(&["status", "lab/main"]);
     assert_eq!(st["capabilities"]["answer"], 1);
-    assert_eq!(st["supports"], json!({"transcript":true,"answer":false}));
+    assert_eq!(
+        st["supports"],
+        json!({"transcript":true,"answer":false,"steer":true})
+    );
     let empty = page(&lab, &[]);
     assert_eq!(empty["session"], Value::Null);
     assert_eq!(empty["items"], json!([]));
