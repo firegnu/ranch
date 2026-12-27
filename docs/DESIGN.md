@@ -123,7 +123,7 @@ pen 解析到 OSC 10/11 的单色查询时，若此刻没有 writer（没有客�
   - 派遣：点名才派，用默认模式、不分档；派出去干活带 `--dangerously-skip-permissions`（用户 10-14）。
   - 钩子的开销（R8 审查）：环境不全（`CORRAL_EVENTS`、`CORRAL_KIND`、`CORRAL_PEN_PID`、`CORRAL_INSTANCE`、`CORRAL_CWD` 缺一个）时什么都不读；钩子输入最多读 16 MiB；transcript 逐行读，只解析用户输入和模型文字这两种行，只留这一轮要的。128 MiB 的 transcript 一次钩子约 30 ms、峰值内存约 3 MB（原先整份解析，审查测到约 346 MiB）。
   - 已知限制：
-    - agy 1.6.4（R78）：按 Esc 打断可能没有结束钩子，状态仍是 `working`，直到在终端再发一句并跑完。只在思考时打断可能连会话记录也没有。`/clear` 后发下一句才报新会话，`/fork` 换了文件却不报 `SessionStart`，状态和聊天仍跟着旧会话。
+    - agy 1.6.4（R78、R79）：按 Esc 打断可能没有结束钩子，查状态时靠输入框上方的打断提示识别（见下），没看到仍报 `working`。只在思考时打断可能连会话记录也没有。`/clear` 后发下一句才报新会话，`/fork` 换了文件却不报 `SessionStart`，状态和聊天仍跟着旧会话。
     - 干活时 Enter 排队，Option+M 能插话，读到才记入会话，且没有输入钩子可确认。保留 `supports.steer:false`。
     - agy 有子 agent（`invoke_subagent`、浏览器子 agent），它们的会话会不会触发 `SessionStart` 钩子没有核实。如果会，子会话会被当成主会话（和 Claude Code 的 `/clear` 一样，最近一次会话开始成为主会话），之后主会话的事件不再算，状态可能偏。没有改成「只认第一个会话」，因为 agy 有 `/clear`（在同一进程里开新对话），那样会跟丢。遇到再按真实情况改。
     - 钩子的 shell 里 `exec` 失败（helper 可执行但跑不起来）时不会再走 `echo {}`，agy 拿不到 JSON。helper 是 corral 自己的程序或指向它的链接（原子替换），正常不会出现；为它改掉 `exec` 会多一层 shell，要连父进程检查一起改，这次不做。
@@ -149,7 +149,10 @@ pen 解析到 OSC 10/11 的单色查询时，若此刻没有 writer（没有客�
 - Claude Code 被人打断（R24，用户 10-19：“这么长时间肯定不行啊”）：Claude Code 被 Esc 打断时不触发任何钩子，只在自己的对话记录里写 `[Request interrupted by user]` 或 `[Request interrupted by user for tool use]`。钩子记下 `transcript_path`；算状态时，这一轮还没收到明确结束事件（内部 `turn_open`），或已认出的打断被晚到的工具钩子拉回 `working`，才读对话记录末尾最多 64 KiB，只认本主会话、非侧链、时间严格晚于最近一次输入的那条标记，认出来按 `Interrupt` 处理。对话记录是持久证据：缓存被别的 reader 冲掉或新旧版本交替重建，也能重新认出同一轮；正常 Stop/StopFailure、会话结束关上这一轮，不会被旧标记改判。非阻塞打开、对打开的 FD 查普通文件。生效要该命名空间的 `.runtime/helper` 指向新版（`corral upgrade` 才切），单纯重开 Claude Code 不够。来历：`docs/任务/R24-ClaudeCode被打断后马上认出来.md`。
 - Claude Code 框上打断和题目（R43，用户 10-22）：R24 的读取门槛扩到 `blocked`，包括权限框、AskUserQuestion、ExitPlanMode 被 Esc，以及批准后仍残留 blocked 的运行中打断；仍只认同一轮的明确对话标记，框开着不猜。仅 AskUserQuestion 的 PermissionRequest 钩子保留题目白名单，`status.questions` 只在该提问框 blocked 时给出题干、选项说明和多选标志，序列化总量最多 16 KiB，截断显式标记；不记其他工具参数。事件保持 v1，cursor 升版后新旧 reader 各自重放；旧钩子没有题目时留空。公开字段是兼容新增，paddock 可以不接，打断状态修正无需适配。来历：`docs/任务/R43-corral认出框上被Esc和记下提问题目.md`。
 - omp 被人打断（R25，用户 10-19）：omp 在生成回复或调用工具时按 Esc 会中止整轮，最后一条 assistant 消息带 `stopReason: "aborted"`、`errorMessage: "Interrupted by user"` 和 `errorId` 的 UserInterrupt 位（67108864）。reader 在最终 `agent_end`（不是 `willContinue`）的最后一条 assistant 三个标记齐全时按 `Interrupt` 处理，其余中止、出错、重试照旧；跑命令时 Esc 只停命令、模型接着正常结束的不算打断。采集器早已原样记下 `messages`，只改 reader，omp 不用重开，helper 不用切。内部 cursor 缓存 7 → 8。来历：`docs/任务/R25-omp被打断后主控认得出.md`。
-- agy 被人打断（R26 摸底，用户 10-19）：agy 1.4.2 的钩子说明写着用户取消时 `Stop` 带 `USER_CANCELED`（corral 早已转成 `Interrupt`），但写字时、命令在跑时按 Esc 实测都不发 `Stop`，对话记录没有取消标记，只有 agy 自己的诊断日志记一句 `Cancelling conversation <会话号>`。日志不是约定格式、会轮转，没接；agy 被打断仍认不出，`interrupted: false` 不保证没被打断。来历：`docs/调研/R26-agy被打断时报什么.md`。
+- agy 被人打断（R26 摸底，用户 10-19）：agy 1.4.2 的钩子说明写着用户取消时 `Stop` 带 `USER_CANCELED`（corral 早已转成 `Interrupt`），但写字时、命令在跑时按 Esc 实测都不发 `Stop`，对话记录没有取消标记，只有 agy 自己的诊断日志记一句 `Cancelling conversation <会话号>`。日志不是约定格式、会轮转，没接。来历：`docs/调研/R26-agy被打断时报什么.md`。
+- agy 的读屏例外（R79，用户 12-27 同意）：只有 agy 可以用 R7 已有的屏幕认打断。适配器从下往上找最下面的输入框（横线下紧跟 `>` 或 `> 草稿`，下方还有横线），只认紧贴上沿的 `⎿  Interrupted · What should Antigravity CLI do instead?`，50 列时允许 `instead?` 单独折到下一行。无屏幕、改字、折得更窄或只有历史和正文里有这句话，照钩子报 `working`。没人查状态时要等下一次查，那时提示还在才能认出。
+  - pen 先给屏幕，命令行再读事件。只在 `turn_open` 且本轮 `UserPromptSubmit` 严格早于这份屏幕的 `last_output` 时采信，防止用旧屏幕打断新输入。打断时间记这份屏幕的 `last_output`，可能晚于按键，不按静默时长猜。
+  - 命中就按 `Interrupt` 更新状态和历史，沿用 `cursor` 记到下一轮。菜单盖住提示也保留，忽略打断后迟到的 `PostToolUse`。只有启用这条规则的适配器在读写游标时用已有的事件文件加锁，避免并发查询用旧状态冲掉这次识别。钩子、pen 协议和 paddock 不用改。
 - API 出错停下（R63）：沿用 `StopFailure` 和 `idle`，在这一轮的状态里另记 `failure`，新输入或换主会话清掉。这样原来的等待和提醒照常结束，调用方也能区分出错和正常完成，避免把上一轮的回复当成这一轮的结果。Codex 出错时没有结束钩子，沿用 R24 的有界读取，从本会话最新的 `task_complete` 补认。pi 和 omp 等整轮结束才看最后一条 assistant 消息，避免重试中提前报错。新增的错误说明在落盘前统一去掉疑似密钥和网址查询串、只留首行最多 200 字，历史只记事件名。各家依据和部署边界见 CONTRACT。
 - 接入 Kimi Code（R48，用户 10-24）：
   - 用户 10-24：「我觉得要做到现在已经接入的agent的所有功能（但是可以分阶段做…）」；「继续使用我现在的账号」，接受 Kimi 自己刷新配置和令牌；用户自己改默认模型，corral 不管。

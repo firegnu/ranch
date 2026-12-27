@@ -832,6 +832,125 @@ impl Drop for Lab {
 }
 
 #[test]
+fn agy_interrupt_waits_for_the_next_normal_turn_and_accepts_input() {
+    let lab = Lab::with_kind("agy");
+    lab.event("UserPromptSubmit", json!({"prompt":"run a command"}));
+    let id = lab.reminder("15");
+    show_agy_screen(
+        &lab,
+        &format!(
+            "● Bash(sleep 25)\n{AGY_INTERRUPT}\n{EDGE}\n>\n{EDGE}\n● [17:52:00] sleep 25 running\n{EDGE}"
+        ),
+    );
+    let status = || lab.json(&["status", "test/work"]);
+    let st = status();
+    assert_eq!(st["state"], "idle");
+    assert_eq!(st["interrupted"], true);
+    assert_eq!(st["last_event"], "Interrupt");
+    show_agy_screen(&lab, "Rewind conversation\n> Previous prompt");
+    assert_eq!(status()["interrupted"], true);
+    lab.event("PostToolUse", json!({"tool_name":"run_command"}));
+    let st = status();
+    assert_eq!(st["state"], "idle");
+    assert_eq!(st["interrupted"], true);
+    assert_eq!(
+        lab.json(&["wait", "test/work", "--timeout", "3"])["result"],
+        "interrupted"
+    );
+    assert_eq!(lab.record(&id)["wait_done"], false);
+
+    // Acknowledge the new prompt only after it reaches the synthetic terminal.
+    std::thread::scope(|scope| {
+        let send = scope.spawn(|| lab.json(&["send", "test/work", "continue", "--timeout", "5"]));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !String::from_utf8_lossy(&lab.out(&["read", "test/work"]).stdout)
+            .contains("continue\n")
+        {
+            assert!(Instant::now() < deadline, "input did not reach cat");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        lab.event("UserPromptSubmit", json!({"prompt":"continue"}));
+        assert_eq!(send.join().unwrap()["confirmed"], true);
+    });
+    let st = status();
+    assert_eq!(st["state"], "working");
+    assert_eq!(st["interrupted"], false);
+    lab.event("Stop", json!({}));
+    assert_eq!(lab.delivered(&id)["wait_result"]["result"], "idle");
+}
+
+const EDGE: &str = "──────────────────────────────────────────────────";
+const AGY_INTERRUPT: &str = "  ⎿  Interrupted · What should Antigravity CLI do instead?";
+
+#[test]
+fn agy_interrupt_only_counts_above_the_current_input_box_in_this_turn() {
+    let lab = Lab::with_kind("agy");
+    let status = || lab.json(&["status", "test/work"]);
+    lab.event("UserPromptSubmit", json!({"prompt":"work"}));
+    let editor = format!("{EDGE}\n>\n{EDGE}\nGemini Neon (High)");
+    for above in [
+        "⣾ Generating...".to_owned(),
+        format!("{AGY_INTERRUPT}\n⢿ Loading..."),
+        format!("{AGY_INTERRUPT}\n{EDGE}\n> old prompt\n{EDGE}\n⣯ Running command... 2s"),
+        format!("● {AGY_INTERRUPT}"),
+        AGY_INTERRUPT.replace('⎿', ""),
+        AGY_INTERRUPT.replace("instead?", "now?"),
+        "  ⎿  Interrupted · What\n     should Antigravity\n     CLI do instead?".to_owned(),
+    ] {
+        show_agy_screen(&lab, &format!("{above}\n{editor}"));
+        let st = status();
+        assert_eq!(st["state"], "working", "{above}");
+        assert_eq!(st["interrupted"], false, "{above}");
+    }
+
+    // Thinking, mid-reply with a draft, and running a tool at 50 columns with the / menu open.
+    for screen in [
+        format!("{AGY_INTERRUPT}\n{editor}"),
+        format!("● Part of a reply\n{AGY_INTERRUPT}\n{EDGE}\n> draft\n{EDGE}"),
+        format!(
+            "● Bash(sleep 30)\n  ⎿  Interrupted · What should Antigravity CLI do\n     instead?\n{EDGE}\n> /\n{EDGE}\n  /help\n  /clear"
+        ),
+    ] {
+        show_agy_screen(&lab, &screen);
+        let st = status();
+        assert_eq!(st["state"], "idle", "{screen}");
+        assert_eq!(st["interrupted"], true, "{screen}");
+
+        // The event reader sees a new prompt, but the pen's last screen predates that input.
+        lab.event("UserPromptSubmit", json!({"prompt":"next"}));
+        let st = status();
+        assert_eq!(st["state"], "working", "{screen}");
+        assert_eq!(st["interrupted"], false, "{screen}");
+    }
+}
+
+// Let cat redraw the screen. Wait for the pen to see it without querying corral's turn state.
+fn show_agy_screen(lab: &Lab, screen: &str) {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixStream;
+
+    let rows = screen.replace('\n', "\x1b[E");
+    lab.json(&["keys", "test/work", &format!("text:\x1b[2J\x1b[H{rows}\n")]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut socket = UnixStream::connect(lab.0.path().join("pens/test/work/sock")).unwrap();
+        writeln!(socket, "{}", json!({"proto":1,"op":"status"})).unwrap();
+        let mut line = String::new();
+        BufReader::new(socket).read_line(&mut line).unwrap();
+        let pen: Value = serde_json::from_str(&line).unwrap();
+        if pen["screen"].as_str().unwrap().trim_end() == screen {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "screen not drawn: {}",
+            pen["screen"]
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn status_records_interruption_until_new_input() {
     let lab = Lab::new();
     lab.interrupt();

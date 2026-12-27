@@ -151,6 +151,10 @@ pub(crate) trait Adapter: Sync {
     fn screen_rules(&self) -> &'static [Rule] {
         &[]
     }
+    /// An explicit on-screen interruption that survives redraws and late tool completions.
+    fn screen_interrupt(&self) -> Option<fn(&str) -> bool> {
+        None
+    }
     /// The file this agent needs in its global config to report to corral, if any.
     fn global(&self) -> Option<Global> {
         None

@@ -62,6 +62,9 @@ impl Adapter for Agy {
             none: &[],
         }]
     }
+    fn screen_interrupt(&self) -> Option<fn(&str) -> bool> {
+        Some(interrupted)
+    }
     /// A plugin directory: `~/.gemini/config/plugins/corral/`.
     fn global(&self) -> Option<Global> {
         Some(Global {
@@ -109,6 +112,32 @@ impl Adapter for Agy {
         e["has_transcript"] = json!(true);
         vec![e]
     }
+}
+
+/// Old prompts also start with a rule and '>'. Check only the last one, even when
+/// the current editor has a draft, a menu or a background task bar below it.
+fn interrupted(screen: &str) -> bool {
+    let rows: Vec<_> = screen.lines().map(str::trim).collect();
+    let edge = |s: &str| s.starts_with("──") && s.trim_start_matches('─').is_empty();
+    let Some(top) = rows
+        .windows(2)
+        .rposition(|pair| edge(pair[0]) && (pair[1] == ">" || pair[1].starts_with("> ")))
+    else {
+        return false;
+    };
+    if !rows[top + 2..].iter().any(|row| edge(row)) {
+        return false;
+    }
+    let (line, message) = match &rows[..top] {
+        [.., line, "instead?"] => (line, "Interrupted · What should Antigravity CLI do"),
+        [.., line] => (
+            line,
+            "Interrupted · What should Antigravity CLI do instead?",
+        ),
+        [] => return false,
+    };
+    line.strip_prefix('⎿')
+        .is_some_and(|s| s.trim_start() == message)
 }
 
 /// agy's config directory.
