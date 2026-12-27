@@ -171,21 +171,13 @@ impl Cursor {
             .ok_or_else(|| usage("invalid transcript cursor"))
     }
 
-    fn checksum(&self, identity: &str, file: Option<&File>) -> io::Result<String> {
-        let len = self.point.len;
-        let mut tail = vec![0; len.min(4096) as usize];
-        if let Some(file) = file {
-            let start = len - tail.len() as u64;
-            file.read_exact_at(&mut tail, start)?;
-        }
-        Ok(digest(
-            json!([identity, self.point, self.before, self.resume, digest(tail)]).to_string(),
-        ))
+    fn checksum(&self, identity: &str, file_check: &str) -> String {
+        digest(json!([identity, self.point, self.before, self.resume, file_check]).to_string())
     }
 
-    fn encode(mut self, identity: &str, file: Option<&File>) -> io::Result<String> {
-        self.check = self.checksum(identity, file)?;
-        Ok(B64.encode(serde_json::to_vec(&self).unwrap()))
+    fn encode(mut self, identity: &str, file_check: &str) -> String {
+        self.check = self.checksum(identity, file_check);
+        B64.encode(serde_json::to_vec(&self).unwrap())
     }
 }
 
@@ -358,6 +350,20 @@ pub(crate) fn query(
         file = Some(f);
     }
     let file = file.as_ref();
+    let check_file = |end: u64| -> io::Result<String> {
+        let mut hash = Sha256::new();
+        if let Some(file) = file {
+            let mut pos = adapter.transcript_check_start(file, end)?;
+            let mut buf = vec![0; (end - pos).min(64 * 1024) as usize];
+            while pos < end {
+                let n = (end - pos).min(buf.len() as u64) as usize;
+                file.read_exact_at(&mut buf[..n], pos)?;
+                hash.update(&buf[..n]);
+                pos += n as u64;
+            }
+        }
+        Ok(B64.encode(&hash.finalize()[..16]))
+    };
     let identity = digest(json!([name, instance, session, file_id]).to_string());
     let now = Point {
         len: size,
@@ -367,7 +373,7 @@ pub(crate) fn query(
     if let Some(c) = &cursor
         && (c.point.len > size
             || c.before.is_some() != before.is_some()
-            || c.check != c.checksum(&identity, file).map_err(unreadable)?)
+            || c.check != c.checksum(&identity, &check_file(c.point.len).map_err(unreadable)?))
     {
         reset = true;
         cursor = None;
@@ -424,6 +430,7 @@ pub(crate) fn query(
         } else {
             None
         };
+        let file_check = check_file(point.len).map_err(unreadable)?;
         let encode = |before, resume| {
             Cursor {
                 point,
@@ -431,15 +438,14 @@ pub(crate) fn query(
                 resume,
                 check: String::new(),
             }
-            .encode(&identity, file)
-            .map_err(unreadable)
+            .encode(&identity, &file_check)
         };
         out["reset"] = json!(reset);
-        out["after"] = json!(encode(None, resume)?);
+        out["after"] = json!(encode(None, resume));
         out["before"] = if page.older
             && let Some((pos, _, _)) = page.items.front()
         {
-            json!(encode(Some(*pos), None)?)
+            json!(encode(Some(*pos), None))
         } else {
             Value::Null
         };

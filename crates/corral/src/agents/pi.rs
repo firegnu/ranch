@@ -35,7 +35,7 @@ impl Adapter for Pi {
             received: |_| None,
         })
     }
-    fn input_event_optional(&self, text: &str) -> bool {
+    fn input_event_optional(&self, text: &str, _steer: bool) -> bool {
         text.trim_start().starts_with(['!', '/'])
     }
     fn transcript(&self) -> Option<crate::transcript::Reader> {

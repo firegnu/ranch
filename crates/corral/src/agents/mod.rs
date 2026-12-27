@@ -102,6 +102,10 @@ pub(crate) trait Adapter: Sync {
     fn transcript(&self) -> Option<crate::transcript::Reader> {
         None
     }
+    /// Start of the byte range checked against a transcript cursor.
+    fn transcript_check_start(&self, _file: &std::fs::File, end: u64) -> std::io::Result<u64> {
+        Ok(end.saturating_sub(4096))
+    }
     /// No path in the snapshot. None means the first record has yet to be written.
     fn locate_transcript(&self, _dir: &Path, _snap: &Value) -> std::io::Result<Option<PathBuf>> {
         Err(std::io::Error::other("missing transcript path"))
@@ -110,7 +114,7 @@ pub(crate) trait Adapter: Sync {
         None
     }
     /// The agent may handle this text locally without reporting an input event.
-    fn input_event_optional(&self, _text: &str) -> bool {
+    fn input_event_optional(&self, _text: &str, _steer: bool) -> bool {
         false
     }
     /// Send the first prompt through the PTY once the editor is ready, instead of argv.

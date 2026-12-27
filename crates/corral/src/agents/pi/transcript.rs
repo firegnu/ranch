@@ -1,327 +1,70 @@
 //! pi sessions are trees. Only entries on the last leaf's path form the conversation.
-use super::super::transcript::{Edit, Rows, timestamp};
-use crate::transcript::{Change, Item, Page};
+use super::super::transcript::{
+    Edit,
+    tree::{self, Branch, Conversation, Format, Tool},
+};
+use crate::transcript::Page;
 use regex::Regex;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
-    fs::{self, File},
+    fs::File,
     io,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
 
-fn find(root: &Path, session: &str) -> io::Result<Option<PathBuf>> {
-    let dirs = match fs::read_dir(root) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        other => other?,
-    };
-    // The timestamp has no underscores. A custom session id can have them.
-    let filename = format!("{session}.jsonl");
-    for dir in dirs {
-        let dir = dir?;
-        if !dir.file_type()?.is_dir() {
-            continue;
-        }
-        for entry in fs::read_dir(dir.path())? {
-            let entry = entry?;
-            if let Some((_, name)) = entry.file_name().to_str().and_then(|s| s.split_once('_'))
-                && name == filename
-                && entry.file_type()?.is_file()
-            {
-                return Ok(Some(entry.path()));
-            }
-        }
-    }
-    Ok(None)
-}
-
 pub(super) fn locate(dir: &Path, snap: &Value) -> io::Result<Option<PathBuf>> {
-    let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("missing HOME"))?;
-    let session = snap["main_session"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| io::Error::other("missing session id"))?;
-    let root = PathBuf::from(home).join(".pi/agent/sessions");
-    if let Some(path) = find(&root, session)? {
-        return Ok(Some(path));
-    }
-
-    // turn_started and reply can belong to a previous session after /new.
-    // Only on a miss, check this session's settled events up to the snapshot.
-    let events = File::open(dir.join("events"))?;
-    let mut rows = Rows::new(&events, snap["offset"].as_u64().unwrap_or_default());
-    while let Some((_, e)) = rows.next()? {
-        if e["inst"] == snap["inst"]
-            && e["session_id"] == session
-            && matches!(
-                e["ev"].as_str(),
-                Some("agent_settled" | "Stop" | "StopFailure" | "Interrupt")
-            )
-        {
-            return Err(io::Error::other("missing transcript file"));
-        }
-    }
-    Ok(None)
+    tree::locate(dir, snap, ".pi/agent/sessions", |e| {
+        e["ev"] == "agent_settled"
+    })
 }
 
 pub(super) fn read(file: &File, _: &Value, page: &mut Page) -> io::Result<()> {
-    let mut rows = Rows::new(file, page.size);
-    let mut chat = Conversation::default();
-    let mut parent: Option<(u64, Option<String>)> = None;
+    let mut branch = Branch::new(file, page);
+    let mut chat = Conversation::new(Session);
     let mut more = true;
-    loop {
-        // Even if the requested page is full, check links added since its cursor.
-        let checking = page
-            .checkpoint
-            .is_some_and(|c| rows.end() > c || parent.as_ref().is_some_and(|(end, _)| *end > c));
-        if !checking && (!more || !chat.needs_earlier(page)) {
-            break;
-        }
-        let Some((end, row)) = rows.next()? else {
-            break;
-        };
-        if row["type"] == "session"
-            || !row["id"].is_string()
-            || !matches!(row.get("parentId"), Some(Value::String(_) | Value::Null))
-        {
-            continue;
-        }
-        if let Some((child, id)) = &parent
-            && id.as_ref().is_none_or(|id| row["id"] != *id)
-        {
-            if page.rewind(*child) || id.is_none() {
-                break;
-            }
-            continue;
-        }
-        parent = Some((end, row["parentId"].as_str().map(str::to_owned)));
-        if more && end <= page.end {
+    while let Some((end, row)) = branch.next(page, more && chat.needs_earlier(page), |_| None)? {
+        if more {
             more = chat.visit(page, end, row);
         }
     }
     Ok(())
 }
 
-fn text(content: &Value) -> Option<String> {
-    if let Some(s) = content.as_str() {
-        return Some(s.to_owned());
-    }
-    let parts: Vec<_> = content
-        .as_array()?
-        .iter()
-        .filter(|b| b["type"] == "text")
-        .filter_map(|b| b["text"].as_str())
-        .collect();
-    (!parts.is_empty()).then(|| parts.join("\n"))
-}
+struct Session;
 
-fn skill(text: &str) -> Option<String> {
-    static SKILL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?s)^<skill name="([^"]+)" location="[^"]+">\n.*?\n</skill>(?:\n\n(.+))?$"#)
-            .unwrap()
-    });
-    let caps = SKILL.captures(text)?;
-    let mut cmd = format!("/skill:{}", &caps[1]);
-    if let Some(args) = caps.get(2) {
-        cmd.push(' ');
-        cmd.push_str(args.as_str());
-    }
-    Some(cmd)
-}
-
-#[derive(Default)]
-struct Conversation {
-    results: HashMap<String, (u64, Value)>,
-    closed: Option<u64>,
-    later_assistant: bool,
-}
-
-impl Conversation {
-    fn active(&self, page: &Page) -> bool {
-        self.closed.is_none() && page.active
-    }
-
-    fn was_active(&self, page: &Page) -> bool {
-        page.was_active && self.closed.is_none_or(|end| Some(end) > page.since)
-    }
-
-    fn needs_earlier(&self, page: &Page) -> bool {
-        let Some(since) = page.since else { return true };
-        page.needs_before()
-            || self.active(page) != self.was_active(page)
-            || self.results.values().any(|(end, _)| *end > since)
-    }
-
-    fn visit(&mut self, page: &mut Page, end: u64, mut row: Value) -> bool {
-        let Some(at) = row["timestamp"].as_str().and_then(timestamp) else {
-            return true;
-        };
-        let body;
-        let command;
-        let item = match row["type"].as_str() {
-            Some("compaction") => Item::Event("compacted", None),
-            Some("branch_summary") => Item::Other,
-            Some("custom_message") if row["display"] == true => Item::Other,
-            Some("message") => {
-                let msg = &row["message"];
-                let content = &msg["content"];
-                match msg["role"].as_str() {
-                    Some("user") => {
-                        self.closed = Some(end);
-                        self.later_assistant = false;
-                        let images = content.as_array().map_or(0, |blocks| {
-                            blocks.iter().filter(|b| b["type"] == "image").count()
-                        });
-                        body = text(content).unwrap_or_default();
-                        if images == 0
-                            && let Some(cmd) = skill(&body)
-                        {
-                            command = cmd;
-                            Item::Command {
-                                source: "slash",
-                                text: &command,
-                                output: None,
-                                truncated: false,
-                            }
-                        } else {
-                            Item::User(&body, images)
-                        }
-                    }
-                    Some("bashExecution") => Item::Command {
-                        source: "shell",
-                        text: msg["command"].as_str().unwrap_or(""),
-                        output: msg["output"].as_str(),
-                        truncated: msg["truncated"] == true || msg["fullOutputPath"].is_string(),
-                    },
-                    Some("toolResult") => {
-                        if let Some(id) = msg["toolCallId"].as_str() {
-                            self.results
-                                .insert(id.to_owned(), (end, row["message"].take()));
-                        }
-                        return true;
-                    }
-                    Some("assistant") => return self.assistant(page, end, at, msg),
-                    _ => return true,
-                }
-            }
-            _ => return true,
-        };
-        page.push((end, 0), at, false, item)
-    }
-
-    fn assistant(&mut self, page: &mut Page, end: u64, at: f64, msg: &Value) -> bool {
-        let blocks = msg["content"].as_array().map_or(&[][..], Vec::as_slice);
-        let reason = msg["stopReason"].as_str();
-        // Retry attempts precede the next assistant message in the same turn.
-        // The final error can become visible on settlement without a file append.
-        let event = match reason {
-            Some("aborted") => Some(Item::Event("interrupted", None)),
-            Some("error") if !self.later_assistant && !self.active(page) => {
-                Some(Item::Event("error", msg["errorMessage"].as_str()))
-            }
-            _ => None,
-        };
-        if let Some(item) = event
-            && !page.push(
-                (end, blocks.len()),
-                at,
-                reason == Some("error") && self.was_active(page),
-                item,
-            )
-        {
-            return false;
-        }
-        self.later_assistant = true;
-        // An error alone doesn't close the turn. It may already have been
-        // present when a prior poll still saw unresolved calls as running.
-        if matches!(reason, Some("stop" | "length" | "aborted")) {
-            self.closed = Some(end);
-        }
-        for (i, block) in blocks.iter().enumerate().rev() {
-            let pos = (end, i);
-            let more = match block["type"].as_str() {
-                Some("thinking") => page.push(pos, at, false, Item::Thinking(None)),
-                Some("text") => page.push(
-                    pos,
-                    at,
-                    false,
-                    Item::Assistant(block["text"].as_str().unwrap_or("")),
-                ),
-                Some("toolCall") => self.tool(page, pos, at, block),
-                _ => page.push(pos, at, false, Item::Other),
-            };
-            if !more {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn tool(&mut self, page: &mut Page, pos: (u64, usize), at: f64, block: &Value) -> bool {
-        let name = block["name"].as_str().unwrap_or("");
-        let input = &block["arguments"];
-        let action = match name {
-            "bash" => "run",
-            "read" | "grep" | "find" | "ls" => "read",
-            "edit" | "write" => "edit",
+impl Format for Session {
+    fn tool(&mut self, block: &Value, msg: &Value, details: bool) -> Tool {
+        let action = match block["name"].as_str() {
+            Some("bash") => "run",
+            Some("read" | "grep" | "find" | "ls") => "read",
+            Some("edit" | "write") => "edit",
             _ => "other",
         };
-        let target = input["command"].as_str().or_else(|| input["path"].as_str());
-        let result = block["id"].as_str().and_then(|id| self.results.remove(id));
-        let changed = match &result {
-            Some((end, _)) => Some(*end) > page.since,
-            None => self.active(page) != self.was_active(page),
-        };
-        let status = match &result {
-            Some((_, msg)) if msg["isError"] == true => "failed",
-            Some(_) => "ok",
-            None if self.active(page) => "running",
-            None => "unknown",
-        };
-        let msg = result.as_ref().map_or(&Value::Null, |(_, msg)| msg);
         let data = &msg["details"];
-        let output = page.details().then(|| text(&msg["content"])).flatten();
-        let mut changes = vec![];
-        let mut counts = None;
-        let edit;
-        if status == "ok"
-            && let Some(file) = target
-        {
-            if name == "edit"
-                && let Some(patch) = data["patch"].as_str()
-            {
-                edit = Edit::unified(patch, page.details());
-                counts = edit.counts;
-                changes.push(Change {
-                    file,
-                    old: edit.old.as_deref(),
-                    new: edit.new.as_deref(),
-                });
-            } else if name == "write" {
-                changes.push(Change {
-                    file,
-                    old: None,
-                    new: input["content"].as_str(),
-                });
-            }
+        Tool {
+            action,
+            seconds: msg["durationMs"].as_f64().map(|ms| ms / 1000.),
+            persisted: data["fullOutputPath"].is_string(),
+            edit: data["patch"]
+                .as_str()
+                .map(|patch| Edit::unified(patch, details)),
         }
-        page.push(
-            pos,
-            at,
-            changed,
-            Item::Tool {
-                name,
-                action,
-                target,
-                status,
-                seconds: msg["durationMs"].as_f64().map(|ms| ms / 1000.),
-                counts,
-                input,
-                output: output.as_deref(),
-                persisted: data["fullOutputPath"].is_string(),
-                changes,
-            },
-        )
+    }
+
+    fn skill(&self, text: &str) -> Option<String> {
+        static SKILL: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(
+                r#"(?s)^<skill name="([^"]+)" location="[^"]+">\n.*?\n</skill>(?:\n\n(.+))?$"#,
+            )
+            .unwrap()
+        });
+        let caps = SKILL.captures(text)?;
+        let mut cmd = format!("/skill:{}", &caps[1]);
+        if let Some(args) = caps.get(2) {
+            cmd.push(' ');
+            cmd.push_str(args.as_str());
+        }
+        Some(cmd)
     }
 }
