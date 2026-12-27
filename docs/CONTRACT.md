@@ -4,9 +4,9 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
-## `corral transcript`（R71、R73）
+## `corral transcript`（R71、R73、R74）
 
-`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false}`。`transcript` 表示这一家接了读会话，目前有 Claude Code 和 Codex。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
+`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false}`。`transcript` 表示这一家接了读会话，目前有 Claude Code、Codex 和 pi。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
 
 以下命令只读主会话，在 agent 所在机器上运行，本地和经 ssh 调用一样。成功时退出码 0，标准输出一行 JSON。只在查询时读取，不另存会话，不记正文到日志。原文、命令、参数和输出可能含私人信息。
 
@@ -60,7 +60,10 @@ corral transcript NAME --item ID
 - Claude Code 一段文字说完才写入，退回要到下一句写入才看得出。工具用时包含等批准的时间。子 agent 自己的会话不在里面。记录格式由各家内部使用，升级后可能需要跟着适配。
 - Codex 在工具刚开始时给调用名，能直接读出命令就给 `target`，否则为 `null`。第一条完成记录沿用调用编号，可能变成具体命令或文件。其余条目各有编号，一次改几个文件就分几条。调用已返回但还没有完成记录时先给调用本身的结果，后台命令晚到仍按原编号更新。用时取条目的起止时间，是否含等批准的时间未验证。
 - Codex 能读用户的 `!` 命令，读不到 `/` 命令。更新文件时 `old`、`new` 只含记录里的改动片段。退回后下一次提问才换文件，仍能翻到旧文件中保留的部分。旧文件缺失、已压缩或很旧的会话没有相应记录时，只能翻到能读的地方。
-- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code 和 Codex 也能读，不用换 helper。
+- pi 刚启动或刚 `/new` 时已有会话编号，列表为空。发出第一句、文件出现后，用之前的游标查询会收到一次 `reset:true`。只在默认目录 `~/.pi/agent/sessions` 下按编号找文件。会话放在别处或用了 `--no-session`，跑完一轮仍找不到就报 `transcript_unreadable`。
+- pi 的并行工具要等最慢的跑完才一起更新，各自的用时取自 `durationMs`。旧记录可能没有工具用时，思考也没有用时，均给 `null`。`edit` 和 Codex 一样只给改动片段。`write` 整个写入文件，只给新内容，`old`、`added`、`removed` 都为 `null`。
+- pi 能还原 `/skill:名字 参数`，提示词模板只看得到展开后的全文。`/tree`、`/compact` 等命令本身没有记录。退回要等分支摘要或下一条记录写入才看得出。自动重试中的失败不显示，只有这一轮结束后仍未恢复的最后一次失败才给 `error`。
+- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code、Codex 和 pi 也能读，不用换 helper。
 
 ## `corral quota`（R68）
 

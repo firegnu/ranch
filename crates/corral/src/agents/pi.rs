@@ -3,6 +3,9 @@
 use super::{Adapter, Launch};
 use crate::Result;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+mod transcript;
 
 pub struct Pi;
 impl Adapter for Pi {
@@ -25,6 +28,12 @@ impl Adapter for Pi {
     }
     fn raw_events(&self) -> bool {
         true
+    }
+    fn transcript(&self) -> Option<crate::transcript::Reader> {
+        Some(transcript::read)
+    }
+    fn locate_transcript(&self, dir: &Path, snap: &Value) -> std::io::Result<Option<PathBuf>> {
+        transcript::locate(dir, snap)
     }
     /// Only quitting ends the session; pi also shuts a session down to reload or switch it.
     fn raw_shutdown_ends(&self, reason: &Value) -> bool {

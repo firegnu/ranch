@@ -35,6 +35,7 @@ pub(crate) enum Item<'a> {
         source: &'a str,
         text: &'a str,
         output: Option<&'a str>,
+        truncated: bool,
     },
     Tool {
         name: &'a str,
@@ -87,11 +88,15 @@ impl Item<'_> {
                 source,
                 text,
                 output,
+                truncated,
             } => {
                 let mut v = message("command", text);
                 v["source"] = json!(source);
                 if details {
                     detail["output"] = part(output);
+                    if truncated && output.is_some() {
+                        detail["output"]["truncated"] = json!(true);
+                    }
                 }
                 v
             }
@@ -191,7 +196,7 @@ pub(crate) struct Page<'a> {
     pub end: u64,
     pub active: bool,
     pub since: Option<u64>,
-    checkpoint: Option<u64>,
+    pub checkpoint: Option<u64>,
     pub was_active: bool,
     before: Option<Position>,
     through: Option<Position>,
@@ -311,8 +316,8 @@ pub(crate) fn query(
     let dir = state::dir(name)?;
     let meta = state::read(dir.join("meta.json"));
     let kind = meta["kind"].as_str().unwrap_or("");
-    let reader = agents::find(kind)
-        .and_then(|a| a.transcript())
+    let (adapter, reader) = agents::find(kind)
+        .and_then(|a| a.transcript().map(|reader| (a, reader)))
         .ok_or_else(|| Error::new(9, "unsupported", "agent does not support transcript"))?;
     let instance = pen["instance"].as_str().unwrap_or("");
     let snap = events::snapshot(
@@ -327,10 +332,14 @@ pub(crate) fn query(
     let mut file = None;
     let mut size = 0;
     let mut file_id = None;
-    if !session.is_null() {
-        let path = snap["transcript_path"]
-            .as_str()
-            .ok_or_else(|| Error::new(1, "transcript_unreadable", "missing transcript path"))?;
+    let path = if session.is_null() {
+        None
+    } else if let Some(path) = snap["transcript_path"].as_str() {
+        Some(path.into())
+    } else {
+        adapter.locate_transcript(&dir, &snap).map_err(unreadable)?
+    };
+    if let Some(path) = path {
         let f = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)

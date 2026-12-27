@@ -102,6 +102,10 @@ pub(crate) trait Adapter: Sync {
     fn transcript(&self) -> Option<crate::transcript::Reader> {
         None
     }
+    /// No path in the snapshot. None means the first record has yet to be written.
+    fn locate_transcript(&self, _dir: &Path, _snap: &Value) -> std::io::Result<Option<PathBuf>> {
+        Err(std::io::Error::other("missing transcript path"))
+    }
     fn prompt_format(&self) -> Option<PromptFormat> {
         None
     }
