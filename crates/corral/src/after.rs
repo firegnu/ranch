@@ -202,7 +202,7 @@ fn wait_step(r: &mut Value) -> Result<()> {
     }
     Ok(())
 }
-fn step(path: &Path, r: &mut Value) -> Result<()> {
+fn step(path: &Path, r: &mut Value, optional_timeout: Option<f64>) -> Result<()> {
     if r["phase"] == "waiting" && r["wait_done"] != true {
         return wait_step(r);
     }
@@ -210,6 +210,7 @@ fn step(path: &Path, r: &mut Value) -> Result<()> {
     let instance = r["instance"].as_str().unwrap().to_owned();
     let request_id = r["request_id"].as_str().unwrap().to_owned();
     let text = r["text"].as_str().unwrap().to_owned();
+    let window = optional_timeout.unwrap_or(15.0);
     match r["phase"].as_str().unwrap_or("") {
         "waiting" => {
             let st = cli::status(&name)?;
@@ -244,7 +245,7 @@ fn step(path: &Path, r: &mut Value) -> Result<()> {
                 Ok(receipt) => {
                     r["receipt"] = receipt;
                     r["phase"] = json!("sent");
-                    r["confirm_deadline"] = json!(now() + 15.0);
+                    r["confirm_deadline"] = json!(now() + window);
                     if r["known"] != true {
                         finish(r, "sent", json!({"ok":true,"confirmed":false}));
                     }
@@ -276,7 +277,7 @@ fn step(path: &Path, r: &mut Value) -> Result<()> {
                             evidence["written_at"]
                                 .as_f64()
                                 .unwrap_or(r["t0"].as_f64().unwrap())
-                                + 15.0
+                                + window
                         );
                         if r["known"] != true {
                             finish(r, "sent", json!({"ok":true,"confirmed":false}));
@@ -309,9 +310,13 @@ fn step(path: &Path, r: &mut Value) -> Result<()> {
                 let pen = state::require(&name, json!({"op":"status"}))?;
                 let resumed = pen["resumed_at"].as_f64().unwrap_or(0.0);
                 if pen["instance"] == instance && pen["paused"] == true {
-                    r["confirm_deadline"] = json!(now() + 15.0);
-                } else if pen["instance"] == instance && resumed + 15.0 > now() {
-                    r["confirm_deadline"] = json!(resumed + 15.0);
+                    r["confirm_deadline"] = json!(now() + window);
+                } else if pen["instance"] == instance && resumed + window > now() {
+                    r["confirm_deadline"] = json!(resumed + window);
+                } else if optional_timeout.is_some() {
+                    // Older workers also recognize sent as final only with known:false.
+                    r["known"] = json!(false);
+                    finish(r, "sent", json!({"ok":true,"confirmed":false}));
                 } else {
                     finish(
                         r,
@@ -348,6 +353,13 @@ pub(crate) fn worker(path: &str) -> i32 {
         if r["schema"] != 1 {
             return Err(Error::new(9, "incompatible", "unsupported after record"));
         }
+        let dir = state::dir(r["name"].as_str().unwrap())?;
+        let meta = state::read(dir.join("meta.json"));
+        let optional_timeout = cli::optional_confirmation_timeout(
+            &meta["kind"],
+            r["text"].as_str().unwrap(),
+            r["timeout"].as_f64().unwrap(),
+        );
         r["worker"] = json!({"exe":exe,"pid":std::process::id()});
         state::write_durable(path, &r)?;
         loop {
@@ -386,7 +398,7 @@ pub(crate) fn worker(path: &str) -> i32 {
                 }
             }
             let old = r.clone();
-            if let Err(e) = step(path, &mut r) {
+            if let Err(e) = step(path, &mut r, optional_timeout) {
                 let phase = if matches!(r["phase"].as_str(), Some("sending" | "sent")) {
                     "unknown"
                 } else {

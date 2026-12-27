@@ -1,6 +1,6 @@
 //! pi. From Saddle `crates/corral-core/src/hooks.rs` and `events/raw.rs` at commit `a31dea2`
 //! (split per agent in R3); comments from the Python corral `src/corral/agents/pi.py`.
-use super::{Adapter, Launch};
+use super::{Adapter, Launch, PromptFormat};
 use crate::Result;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -28,6 +28,15 @@ impl Adapter for Pi {
     }
     fn raw_events(&self) -> bool {
         true
+    }
+    fn prompt_format(&self) -> Option<PromptFormat> {
+        Some(PromptFormat {
+            sent: |s| s.contains('\t').then(|| s.replace('\t', "    ")),
+            received: |_| None,
+        })
+    }
+    fn input_event_optional(&self, text: &str) -> bool {
+        text.trim_start().starts_with(['!', '/'])
     }
     fn transcript(&self) -> Option<crate::transcript::Reader> {
         Some(transcript::read)

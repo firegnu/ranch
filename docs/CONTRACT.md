@@ -6,7 +6,9 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 ## `corral transcript`（R71、R73、R74）
 
-`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false}`。`transcript` 表示这一家接了读会话，目前有 Claude Code、Codex 和 pi。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
+`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false,"steer":true}`。`transcript` 表示这一家接了读会话，目前有 Claude Code、Codex 和 pi。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
+
+`supports.steer`（R75）是布尔值。这一家支持干活时插话且 pen 报 `capabilities.steer:1` 时为 `true`，目前有 Claude Code、Codex、omp 和 canter。pi、agy、Kimi、amp 和未知种类为 `false`。这个字段不判断此刻能否送入。旧 pen 可能有插话接口但还没接 canter 的公开 input 接口，这时 canter 也会给 `true`，真正插话仍可能报 9 `unsupported_steer`。调用方照旧处理退出码 9，遇到没有该字段的旧版命令也沿用原处理。
 
 以下命令只读主会话，在 agent 所在机器上运行，本地和经 ssh 调用一样。成功时退出码 0，标准输出一行 JSON。只在查询时读取，不另存会话，不记正文到日志。原文、命令、参数和输出可能含私人信息。
 
@@ -217,6 +219,14 @@ omp 19.8.14 决定自动重试时会给扩展发 `willContinue:true`，这种事
 
 这是兼容新增，paddock 在自己的任务里接。把 `started_by` 的 `name` 和 `instance` 一起与 `ls` 对照，两者都相同表示开它的那个 agent 还在跑，同名但 instance 不同表示已重开，名字不在表示已停止。旧版 CLI 没有这个字段，按 `null` 处理。
 
+## 给 pi 送话（R75）
+
+`corral send` 给 pi 送话时，终端仍写原文。比对输入事件时，每个制表符按四个空格计算，匹配后照常确认，`last_input_source` 为 `send`。
+
+首个非空白字符为 `!` 或 `/` 时，pi 可能直接执行命令，不报输入事件。写出后最多等 2 秒，`--timeout` 更短就按它。路径或不认识的斜杠命令等有匹配输入的照常报 `confirmed:true`。没有匹配输入时退出 0，返回 `ok:true,confirmed:false`，带 `name`、`instance`、`request_id` 和 `message`。这只表示已送出，无法确认执行，不要重发。写入后遇到暂停仍优先报 `paused:true`，写入失败和发送前的拒绝照旧。普通话没有匹配输入仍报 3 `not_delivered`。
+
+`send --after` 同样比对和等待，命令没有匹配输入时，`corral after` 的最终记录为 `phase:"sent"`、`result:{"ok":true,"confirmed":false}`。paddock 可显示「已送出，没法确认」。换用新版命令即可，已开的 agent 不用重开。
+
 ## `corral send NAME TEXT --steer`（R57b）
 
 显式向当前任务插话。idle 时照常送；working 时按适配器的提交方式送入，支持 Claude Code、Codex、omp（Enter），R57e 起支持 canter（公开 input 接口）。pi、Kimi、amp、agy 和未知程序暂不支持 working 插话。不加 `--steer` 的 send、`send --after` 的行为、字段和退出码不变；`--steer` 与 `--after` 同用报 usage（1）。
@@ -234,7 +244,7 @@ canter 的“明确拒绝”指完整的 4xx 错误回执；5xx 内部错误不�
 | 退出码／error | 含义与调用方处理 |
 | --- | --- |
 | 0 | 沿用 `ok:true,name,instance,request_id,confirmed,merged_with_draft,latency`；confirmed 只证明匹配到输入事件，不代表模型已处理修正。已有草稿可能合并，不能重送。 |
-| 3 `not_delivered` | 已写出但没有匹配输入事件；带 request_id，不能推断对方没收到，不补发。 |
+| 3 `not_delivered` | 已写出但没有匹配输入事件；带 request_id，不能推断对方没收到，不补发。空闲时给 pi 送 `!`、`/` 开头的话按上节报 0、`confirmed:false`。 |
 | 3 `draft_not_submitted` | 正文已写入，但空隙等待到期、状态变化、暂停、真人输入或检查失败使提交取消；`written:true,submitted:false,confirmed:false`，带 request_id 和 reason。不能重送、不补回车；草稿会在下一次 send 时合并提交，必须先让人接入核对或清掉。 |
 | 7 `not_idle` | blocked、starting 等不可输入状态；本次未写入，等空闲可重送。 |
 | 7 `state_changed` | 正文前状态证据变化，但状态仍可输入；本次未写入，等空闲可重送。 |
