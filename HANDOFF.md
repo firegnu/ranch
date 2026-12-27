@@ -8,8 +8,9 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/ca1c45c`（12-27，R71，加只读命令 `corral transcript` 读 Claude Code 的整段会话，`corral status`、`wait` 加字段 `supports`；只有 corral 程序变了，技能、插件没变，pony 没重启，已开着的 agent 不用重开）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/ca1c45c/bin/ranch deploy 73fb828`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
-- 上一版 `73fb828`（12-26，R70，派活技能收紧交叉审查和返工；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/bdee4ff`（12-27，R72，`corral send` 给 Claude Code 不再误报没送到或混了草稿，`last_input_source` 不再把送的长话标成 `agent`；只有 corral 程序变了，技能、插件没变，pony 没重启，已开着的 agent 不用重开）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/bdee4ff/bin/ranch deploy ca1c45c`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `ca1c45c`（12-27，R71，加只读命令 `corral transcript` 读 Claude Code 的整段会话，`corral status`、`wait` 加字段 `supports`；只有 corral 程序变了，pony 没重启）。
+- 再上一版 `73fb828`（12-26，R70，派活技能收紧交叉审查和返工；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
 - 上一版 `394d74b`（12-26，R68，加只读命令 `corral quota`，查 Claude、Codex、agy 各用了多少额度，存在 `~/.corral/.quota/`；共用 helper 是那次一起换的，旧 helper 存不了 Claude 的额度）。那次部署前已开着的 Claude 要重开才会存额度。
 - 再上一版 `ac82ce7`（12-26，R67，派活技能写明开 agent 都带 `--label task=<编号>`，开主控带 `--label role=controller`；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
 - 上一版 `1f51ca6`（12-26，R63，`corral status`、`wait` 加只读字段 `failure`，给出 agent 出错停下的原因；Codex、pi、omp 也认得出出错停下；只有 corral 程序变了，技能、插件没变，pony 没重启）。那次部署前已在跑的 canter 要重开或 `corral upgrade` 才有出错原因。
@@ -73,3 +74,4 @@
 - Kimi（R48g2 审查，可以不改的）：Kimi 子 agent 的 wire 每次 `status` 都从头读（8 个 8 MB 时约 38 ms）；子框和主框同时开、子框先关后，主框不重发提醒，仍停在「回电脑处理」。Kimi 的按键和框的行为照 2.3.1 摸的，Kimi 升级后要重新核对（见 `docs/调研/R48g-Kimi提问和批准框.md`）。
 - 套墙的 Kimi（R48f 审查）：墙内能读写所有 Kimi 会话（含批准记录、定时任务），墙外恢复时会生效，套过墙的会话不要在墙外直接恢复；`server.token`、`device_id`、`credentials/mcp/`、别的项目的会话墙里可读；种类数据不支持 `deny_read`。要隔离另开任务。
 - `corral transcript`（R71 审查）：每翻一页都从文件末尾重新往前找，会话特别长时越往前越慢（165 MB 的翻到最前面一页 1.3 秒，33 MB 上下最慢约 0.1 秒）。
+- `last_input_source`（R72 审查）：用 `--steer` 连着插两句话，第二句可能标成 `agent`（看代码发现，没实测）；R72 之前的版本启动的 agent，用 `--steer` 插带制表符的话也可能标错，重开就好。都不影响送达。
