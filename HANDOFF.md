@@ -8,8 +8,9 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/d0320b7`（12-27，R75，给 pi 送带制表符的话不再误报没送到，送 `!`、`/` 命令改报 `confirmed:false`，`status`、`wait` 的 `supports` 加 `steer`；只有 corral 程序变了，技能、插件没变，pony 没重启，已开着的 agent 不用重开）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/d0320b7/bin/ranch deploy 2f03ee7`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
-- 上一版 `2f03ee7`（12-27，R74，`corral transcript` 能读 pi 的整段会话；只有 corral 程序变了，pony 没重启）。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/67d849c`（12-27，R76，`corral transcript` 能读 omp 的整段会话，给 omp 送 `!`、`/`、`$` 命令改报 `confirmed:false`；只有 corral 程序变了，技能、插件没变，pony 没重启，已开着的 agent 不用重开）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/67d849c/bin/ranch deploy d0320b7`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `d0320b7`（12-27，R75，给 pi 送带制表符的话不再误报没送到，送 `!`、`/` 命令改报 `confirmed:false`，`supports` 加 `steer`；只有 corral 程序变了，pony 没重启）。
+- 再上一版 `2f03ee7`（12-27，R74，`corral transcript` 能读 pi 的整段会话；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `803c139`（12-27，R73，`corral transcript` 能读 Codex 的整段会话；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `bdee4ff`（12-27，R72，`corral send` 给 Claude Code 不再误报没送到或混了草稿，`last_input_source` 不再把送的长话标成 `agent`；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `ca1c45c`（12-27，R71，加只读命令 `corral transcript` 读 Claude Code 的整段会话，`corral status`、`wait` 加字段 `supports`；只有 corral 程序变了，pony 没重启）。
@@ -80,3 +81,5 @@
 - `last_input_source`（R72 审查）：用 `--steer` 连着插两句话，第二句可能标成 `agent`（看代码发现，没实测）；R72 之前的版本启动的 agent，用 `--steer` 插带制表符的话也可能标错，重开就好。都不影响送达。
 - 偶发失败的测试（R73）：`history::segments_since_replay_and_archive_only_the_public_fields` 在全套测试里失败过一次（`tests/protocol/history.rs:126`，放掉锁后 `ls` 仍有一项 `starting:true`），主控连过 7 次，原因没查清。再出现就单独查。
 - 给 pi 送 `!`、`/` 命令（R75）：pi 执行了也不报输入事件，所以只报 `confirmed:false`；碰上 pi 正开着菜单、真没收到时也是这个结果，分不出来。
+- omp 的 `edit`（R76 部署后发现，没修）：omp 19.8.14（12-24 装）默认用新写法，参数只有 `input`、没有 `path`，路径在结果的 `details.path`、`details.perFileResults`。`corral transcript` 只认 `path`，所以这种改文件没有文件名、行数和改动片段，状态和用时是对的。旧写法的会话正常。
+- omp 干活时用 `--steer` 送 `$` 命令（R76 审查）：仍误报 `not_delivered`；`!`、`/` 命令在写入前就被拒绝（`usage`），不受影响。
