@@ -4,7 +4,7 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
-## `corral transcript`（R71、R73、R74、R76）
+## `corral transcript`（R71、R73、R74、R76、R77）
 
 `corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false,"steer":true}`。`transcript` 表示这一家接了读会话，目前有 Claude Code、Codex、pi 和 omp。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
 
@@ -66,7 +66,8 @@ corral transcript NAME --item ID
 - pi 的并行工具要等最慢的跑完才一起更新，各自的用时取自 `durationMs`。旧记录可能没有工具用时，思考也没有用时，均给 `null`。`edit` 和 Codex 一样只给改动片段。`write` 整个写入文件，只给新内容，`old`、`added`、`removed` 都为 `null`。
 - pi 能还原 `/skill:名字 参数`，提示词模板只看得到展开后的全文。`/tree`、`/compact` 等命令本身没有记录。退回要等分支摘要或下一条记录写入才看得出。自动重试中的失败不显示，只有这一轮结束后仍未恢复的最后一次失败才给 `error`。
 - omp 只在 `~/.omp/agent/sessions` 下按编号找文件。新会话没有对话时给空列表，跑完一轮仍找不到文件才报 `transcript_unreadable`。退回要等下一条记录写入才看得出。`/new`、`/fork` 换会话。自动压缩、自动重试等可能重写文件，导致额外一次 `reset:true`，条目的 `id` 也可能变。
-- omp 并行工具一起返回，各自的用时按实际起止时间算，缺记录给 `null`。思考没有用时。`edit` 按结果中的差异数行，片段去掉行号。`write` 和 pi 一样只给新内容，不给行数。写到 `xd://` 算 `other`，没有文件改动。
+- omp 并行工具一起返回，各自的用时按实际起止时间算，缺记录给 `null`。思考没有用时。`write` 和 pi 一样只给新内容，不给行数。写到 `xd://` 算 `other`，没有文件改动。
+- omp 的 `edit` 按结果中的差异数行，片段去掉行号。旧写法沿用参数里的路径。新写法在跑时 `target` 为 `null`，结果回来后每个文件一条，第一条沿用调用编号。路径取自结果，全失败且结果没有路径时取参数中 `@@:open` 后的路径，取不到给 `null`。状态按文件算，只改成一部分的文件标为 `failed`，仍给实际改动的行数和片段。全没改成的文件行数和 `changes` 为 `null`。
 - omp 读到插话时才写入，`at` 是读到的时刻。插话可能让命令转到后台，这时工具先显示完成，真正跑完另有一条 `other`。能还原 `/skill:名字 参数`，看不到 `/new`、`/compact` 等命令本身。打断、压缩和重试后的最终错误与 pi 相同。
 - 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code、Codex、pi 和 omp 也能读，不用换 helper。
 

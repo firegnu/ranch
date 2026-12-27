@@ -14,7 +14,13 @@ use std::{
 };
 
 pub(crate) type Reader = fn(&File, &Value, &mut Page) -> io::Result<()>;
-type Position = (i64, usize); // byte after the complete record, block within it
+// Record end, block, and (only for extra items in a block) part number.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct Position(
+    i64,
+    usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")] Option<usize>,
+);
 const LIST: usize = 64 * 1024;
 const DETAIL: usize = 256 * 1024;
 const PAGE: usize = 2 * 1024 * 1024 - 4096; // leave space for envelope and cursors
@@ -226,6 +232,10 @@ impl Page<'_> {
         self.item.is_some()
     }
 
+    pub fn resuming(&self) -> bool {
+        self.through.is_some()
+    }
+
     /// For a nonempty delta look one item further back, just as on the
     /// initial page. An idle poll doesn't need to locate the predecessor.
     pub fn needs_before(&self) -> bool {
@@ -235,7 +245,22 @@ impl Page<'_> {
     /// Return false once the caller has everything it needs. An update
     /// to a previous item uses that item's original position and id.
     pub fn push(&mut self, pos: (u64, usize), at: f64, changed: bool, item: Item<'_>) -> bool {
-        let pos = (self.file_base + pos.0 as i64, pos.1);
+        self.push_part(pos, 0, at, changed, item)
+    }
+
+    pub fn push_part(
+        &mut self,
+        pos: (u64, usize),
+        part: usize,
+        at: f64,
+        changed: bool,
+        item: Item<'_>,
+    ) -> bool {
+        let pos = Position(
+            self.file_base + pos.0 as i64,
+            pos.1,
+            (part > 0).then_some(part),
+        );
         if self.before.is_some_and(|p| pos >= p) {
             return true;
         }
@@ -251,7 +276,10 @@ impl Page<'_> {
             self.older = true;
             return true;
         }
-        let id = format!("{}.{}.{}", self.identity, pos.0, pos.1);
+        let mut id = format!("{}.{}.{}", self.identity, pos.0, pos.1);
+        if let Some(part) = pos.2 {
+            id.push_str(&format!(".{part}"));
+        }
         if self.item.is_some_and(|wanted| wanted != id) {
             return true;
         }
