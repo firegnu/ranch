@@ -1,4 +1,6 @@
 use super::Lab;
+#[path = "codex_transcript.rs"]
+mod codex;
 use serde_json::{Value, json};
 use std::{
     fs,

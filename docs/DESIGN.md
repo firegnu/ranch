@@ -182,7 +182,7 @@ Claude Code 把每个制表符换成四个空格，还会给整段粘贴加标�
 
 `status` 只按整段摘要认发送来源，Claude Code 的发送记录还须晚于上一条输入，以免下一轮重复的文字沿用旧来源。事件和游标保留原始记录，普通发送和新建的 `--after` 不用换共用 helper 或重开 agent。`--steer` 的发送摘要由 pen 算，旧 pen 仍按原文算，带制表符的插话可能标成 `agent`。paddock 不用动。
 
-### 读主会话（R71，用户 12-27）
+### 读主会话（R71、R73，用户 12-27）
 
 paddock 的聊天视图和终端用同一个 agent。只在调用 `corral transcript` 时读事件快照指向的主会话文件，不复制会话、不建索引、不写日志。沿用 `Adapter`，可选的 `transcript` 提供读取函数，缺省不支持。各家识别自己的记录、工具、结果和退回，公用层负责编号、输出、截断、游标、翻页、重置和错误。具体约定见 CONTRACT。
 
@@ -190,8 +190,8 @@ paddock 的聊天视图和终端用同一个 agent。只在调用 `corral transc
 
 | 来源 | 记录和编号 | 工具、思考与事件 | 退回和限制 |
 | --- | --- | --- | --- |
-| Claude Code（本次接入） | JSONL 中的用户、插话、命令和回复块，同一回复可分多行 | 按 `tool_use_id` 配对，思考只取时长，认压缩、打断和最终错误 | 新提问的父节点可指回旧位置，压缩用 `logicalParentUuid` 接回去。写完一块才看得见 |
-| Codex（仅对照） | `event_msg` 的 `item_completed` 按 `item.id` 区分 `UserMessage`、`AgentMessage` | `Reasoning` 只取时长，`CommandExecution` 有命令、输出、退出码和时长，`FileChange` 有改动和状态，`ContextCompaction`、`turn_aborted` 对应压缩、打断 | 退回换文件。仅有完成记录时不能报正在跑，也不能推断未给出的工具细节 |
+| Claude Code（R71 已接入） | JSONL 中的用户、插话、命令和回复块，同一回复可分多行 | 按 `tool_use_id` 配对，思考只取时长，认压缩、打断和最终错误 | 新提问的父节点可指回旧位置，压缩用 `logicalParentUuid` 接回去。写完一块才看得见 |
+| Codex（R73 已接入） | 只从 `event_msg` 的 `item_completed` 取用户和助手的话。调用一开始就占一个编号，第一条完成记录沿用，后续条目和同次改的其他文件各有编号 | `response_item` 的调用和返回按 `call_id` 配对，完成条目按开始时间落在哪次调用里配对。思考只取时长，认压缩、打断和最终错误 | 退回后下一次提问换文件，触发重置。沿首行 `session_meta.history_base` 的 `thread_id` 找旧文件，只读到 `end_byte_offset`，可以连退多次。找不到或已压缩就到头 |
 | canter（仅对照） | `events.jsonl` 按 `seq` 递增，取 `item.completed` 的 `userMessage`、`agentMessage` 和 `item.id`，毫秒换秒 | 被打断的模型片段有状态。公开约定不保证工具细节、思考或压缩记录 | 按轮处理追加的 `session.rewound`（仅 `rewindConversation:true`）和 `turn.retracted`，不看父指针 |
 
 ### 干活时显式插话（R57b，用户 11-09）

@@ -90,7 +90,10 @@ impl Lab {
         assert!(out.stdout.is_empty());
     }
     fn recognized(&self) {
-        let path = self.root.path().join("claude");
+        self.recognized_as("claude");
+    }
+    fn recognized_as(&self, kind: &str) {
+        let path = self.root.path().join(kind);
         fs::write(&path, "#!/bin/sh\nexec /bin/cat\n").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         self.json(&[
