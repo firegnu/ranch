@@ -4,9 +4,9 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
-## `corral transcript`（R71、R73、R74、R76、R77、R78）
+## `corral transcript`（R71、R73、R74、R76、R77、R78、R80）
 
-`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false,"steer":true}`。`transcript` 表示这一家接了读会话，目前有 Claude Code、Codex、pi、omp 和 agy。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
+`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false,"steer":true}`。`transcript` 表示这一家接了读会话，目前有 Claude Code、Codex、pi、omp、agy 和 canter。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
 
 `supports.steer`（R75）是布尔值。这一家支持干活时插话且 pen 报 `capabilities.steer:1` 时为 `true`，目前有 Claude Code、Codex、omp 和 canter。pi、agy、Kimi、amp 和未知种类为 `false`。这个字段不判断此刻能否送入。旧 pen 可能有插话接口但还没接 canter 的公开 input 接口，这时 canter 也会给 `true`，真正插话仍可能报 9 `unsupported_steer`。调用方照旧处理退出码 9，遇到没有该字段的旧版命令也沿用原处理。
 
@@ -73,7 +73,11 @@ corral transcript NAME --item ID
 - agy 一步的思考、文字和工具调用一起写入，思考用时未知。工具结果按调用顺序写入，用时取结果里的起止时间，精确到秒。后台命令的完成或取消通知按原编号更新状态、用时和输出，没有时长给 `null`，没有通知则本轮还在跑时给 `running`，结束后给 `unknown`。系统消息本身不显示。
 - agy 的 `edit_file` 按结果里的增删数给行数，`changes` 按参数顺序给每处改动的前后片段。`write_file` 无法区分新建和覆盖，只给新内容，不给行数。失败都不给行数和片段。
 - agy 退回后到下一句写入才重置，压缩后仍能翻到前面的内容。重试只显示这一轮结束后未恢复的最后一次错误。工具或文字被打断时给一条 `interrupted`，保留已写入的半段文字。仅在思考时打断可能没有记录。Esc 后可能收不到结束钩子，查状态时靠屏幕上的打断提示识别，没认出仍是 `working`，见「被人打断的一轮」。`/clear` 后发下一句才换会话，`/fork` 不报会话开始，状态和聊天仍停在原会话。
-- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code、Codex、pi、omp 和 agy 也能读，不用换 helper。
+- canter 按公开会话文件的 `transcriptPath` 读主会话。旧版没有这个字段时要用新版 canter 重开。文件不在或 `sessionId` 与主会话不符也报 `transcript_unreadable`。`/new` 后两个编号可能短暂不同，下次再读。换会话、回退对话和撤回会重置，单独回退文件不重置。撤回的轮不留打断提示。
+- canter 的插话交给模型时才显示。用户文字按片段换行连接，审查轮第一条显示审查标题。技能名没有公开记录，只给文字和图片数，两者都没有时给 `other`。模型消息和思考只读完成行，保留打断的半截回复。思考只取 `durationMs`。压缩成功才显示，后台通知不显示。
+- canter 的工具沿用第一次开始的编号，第二次开始更新参数和计时起点。只有完成行时用时未知。有开始和完成行时，命令优先取 `durationMs`，其余取完成和开始的时间差。查询和抓取网页的 `target` 分别是查询词和网址。用户的 `!` 命令给 `command`。后台更新按原编号重发，状态和用时取后台记录，结束但没有退出码时为 `unknown`。输出只含转后台时的一段，标为截短。
+- canter 改多个文件时按完成记录每个文件给一条。只有成功才给行数和改动片段。差异中间被截掉时不给行数，`changes` 的 `old` 和 `new` 都标为截短。失败也可能已经改了一部分。打断时工具自己的失败照报，另给整轮的 `interrupted`。
+- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code、Codex、pi、omp、agy 和带 `transcriptPath` 的 canter 也能读，不用换 helper。
 
 ## `corral quota`（R68）
 
@@ -228,7 +232,7 @@ omp 19.8.14 决定自动重试时会给扩展发 `willContinue:true`，这种事
 
 这是兼容新增，paddock 在自己的任务里接。把 `started_by` 的 `name` 和 `instance` 一起与 `ls` 对照，两者都相同表示开它的那个 agent 还在跑，同名但 instance 不同表示已重开，名字不在表示已停止。旧版 CLI 没有这个字段，按 `null` 处理。
 
-## 给 pi、omp、agy 送话（R75、R76、R78）
+## 给 pi、omp、agy、canter 送话（R75、R76、R78、R80）
 
 `corral send` 给 pi 送话时，终端仍写原文。比对输入事件时，每个制表符按四个空格计算，匹配后照常确认，`last_input_source` 为 `send`。
 
@@ -237,6 +241,8 @@ omp 19.8.14 决定自动重试时会给扩展发 `willContinue:true`，这种事
 omp 按原文比对制表符。普通发送和 `send --after` 对 `!`、`/` 开头的命令沿用上面的确认规则。去掉开头空白后，`$` 或 `$$` 后面紧跟空格、制表符、换行或到此为止，也按命令处理。`$5`、`$HOME`、`${HOME}` 等仍按普通话处理，缺回执报 3 `not_delivered`。插话不变。
 
 agy 和 pi 一样按四个空格比对制表符。只有首个非空白字符为 `/` 时才按上面的命令规则最多等 2 秒。`/help`、`/clear`、`/fork` 等本地命令可能没有回执，此时退出 0、`confirmed:false`。技能、路径等有匹配回执照常确认。`!` 开头按普通话处理，缺回执报 3 `not_delivered`。干活时 Enter 排队，终端 Option+M 插话没有钩子可确认，`supports.steer` 仍为 `false`。
+
+canter 同 pi 按四个空格比对制表符。首词以 `!` 开头，或以 `/` 开头且词内没有第二个 `/` 时，最多等 2 秒，缺回执仍退出 0、`ok:true,confirmed:false`。不认识或没打全的斜杠命令可能留在输入框里，corral 分不出是否执行。`/Users/example/file` 这类路径和普通话仍须确认，没送到报 3 `not_delivered`。`--steer` 不变。
 
 `send --after` 同样比对和等待，命令没有匹配输入时，`corral after` 的最终记录为 `phase:"sent"`、`result:{"ok":true,"confirmed":false}`。paddock 可显示「已送出，没法确认」。换用新版命令即可，已开的 agent 不用重开。
 

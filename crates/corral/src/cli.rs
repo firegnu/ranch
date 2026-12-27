@@ -232,7 +232,19 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
             let t = input["t"].as_f64().unwrap_or(0.0);
             let format = adapter.and_then(|a| a.prompt_format());
             // Don't reuse a send for a later turn that has the same unwrapped text.
-            let previous = format.as_ref().and_then(|_| earlier.last()?["t"].as_f64());
+            let previous = format.as_ref().and_then(|f| {
+                let mut prior = earlier.iter().rev();
+                let last = prior.next()?;
+                // A placeholder and its eventual text share the turn start.
+                if f.fills_empty_prompt
+                    && last["t"] == input["t"]
+                    && last["digest"] == events::digest("")
+                {
+                    prior.next()?["t"].as_f64()
+                } else {
+                    last["t"].as_f64()
+                }
+            });
             let unwrapped = format
                 .and_then(|f| (f.received)(snap["last_prompt"].as_str()?))
                 .map(events::digest);

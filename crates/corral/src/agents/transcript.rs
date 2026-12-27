@@ -200,9 +200,18 @@ impl<'a> Rows<'a> {
     }
 
     pub(super) fn next(&mut self) -> std::io::Result<Option<(u64, Value)>> {
+        self.next_matching(0, |_| true)
+    }
+
+    /// Skip irrelevant complete lines before parsing, stopping at the polling boundary.
+    pub(super) fn next_matching(
+        &mut self,
+        since: u64,
+        keep: impl Fn(&[u8]) -> bool,
+    ) -> std::io::Result<Option<(u64, Value)>> {
         use std::os::unix::fs::FileExt;
         loop {
-            if self.end() == 0 {
+            if self.end() <= since {
                 return Ok(None);
             }
             let n = self.buf.len();
@@ -223,6 +232,7 @@ impl<'a> Rows<'a> {
             let line = &self.buf[begin..];
             let row = line
                 .strip_suffix(b"\n")
+                .filter(|s| keep(s))
                 .and_then(|s| serde_json::from_slice(s).ok());
             self.buf.truncate(begin);
             if let Some(row) = row {

@@ -204,7 +204,12 @@ fn tool<'a>(block: &'a Value, at: f64, running: bool, result: Option<&'a ResultB
                 .or_else(|| input["new_string"].as_str())
                 .or_else(|| input["content"].as_str());
             if old.is_some() || new.is_some() {
-                changes.push(Change { file, old, new });
+                changes.push(Change {
+                    file,
+                    old,
+                    new,
+                    truncated: false,
+                });
             }
         }
     }

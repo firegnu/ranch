@@ -109,6 +109,7 @@ impl Adapter for Claude {
         Some(PromptFormat {
             sent: |s| s.contains('\t').then(|| s.replace('\t', "    ")),
             received: transcript::whole_paste,
+            fills_empty_prompt: false,
         })
     }
     /// Hooks go in through `--settings` and apply together with those in the user's own settings.

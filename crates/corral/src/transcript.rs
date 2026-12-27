@@ -30,6 +30,7 @@ pub(crate) struct Change<'a> {
     pub file: &'a str,
     pub old: Option<&'a str>,
     pub new: Option<&'a str>,
+    pub truncated: bool,
 }
 
 #[derive(Clone)]
@@ -66,10 +67,10 @@ fn clip(s: &str, max: usize) -> &str {
 impl Item<'_> {
     fn render(self, limit: usize) -> (Value, Value) {
         let details = limit > 0;
-        let part = |text: Option<&str>| {
+        let part = |text: Option<&str>, truncated: bool| {
             text.map_or(
                 Value::Null,
-                |s| json!({"text":clip(s,limit),"truncated":s.len()>limit}),
+                |s| json!({"text":clip(s,limit),"truncated":truncated || s.len()>limit}),
             )
         };
         let mut detail = if details {
@@ -79,7 +80,7 @@ impl Item<'_> {
         };
         let mut message = |kind: &str, text: &str| {
             if details && text.len() > LIST {
-                detail["text"] = part(Some(text));
+                detail["text"] = part(Some(text), false);
             }
             json!({"kind":kind,"text":clip(text,LIST),"truncated":text.len()>LIST})
         };
@@ -99,10 +100,7 @@ impl Item<'_> {
                 let mut v = message("command", text);
                 v["source"] = json!(source);
                 if details {
-                    detail["output"] = part(output);
-                    if truncated && output.is_some() {
-                        detail["output"]["truncated"] = json!(true);
-                    }
+                    detail["output"] = part(output, truncated);
                 }
                 v
             }
@@ -127,17 +125,14 @@ impl Item<'_> {
             } => {
                 if details {
                     if !input.is_null() {
-                        detail["input"] = part(Some(&input.to_string()));
+                        detail["input"] = part(Some(&input.to_string()), false);
                     }
-                    detail["output"] = part(output);
-                    if persisted && output.is_some() {
-                        detail["output"]["truncated"] = json!(true);
-                    }
+                    detail["output"] = part(output, persisted);
                     if !changes.is_empty() {
                         detail["changes"] = Value::Array(
                             changes
                                 .into_iter()
-                                .map(|c| json!({"file":c.file,"old":part(c.old),"new":part(c.new)}))
+                                .map(|c| json!({"file":c.file,"old":part(c.old,c.truncated),"new":part(c.new,c.truncated)}))
                                 .collect(),
                         );
                     }
