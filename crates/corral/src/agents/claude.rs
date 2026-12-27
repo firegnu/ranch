@@ -1,6 +1,6 @@
 //! Claude Code. From Saddle `crates/corral-core/src/hooks.rs` at commit `a31dea2` (split per agent
 //! in R3); comments from the Python corral `src/corral/agents/claude.py`.
-use super::{Adapter, Launch};
+use super::{Adapter, Launch, PromptFormat};
 use crate::Result;
 use serde_json::{Value, json};
 use std::{path::PathBuf, process::Command};
@@ -104,6 +104,12 @@ impl Adapter for Claude {
     }
     fn transcript(&self) -> Option<crate::transcript::Reader> {
         Some(transcript::read)
+    }
+    fn prompt_format(&self) -> Option<PromptFormat> {
+        Some(PromptFormat {
+            sent: |s| s.contains('\t').then(|| s.replace('\t', "    ")),
+            received: transcript::whole_paste,
+        })
     }
     /// Hooks go in through `--settings` and apply together with those in the user's own settings.
     fn hook_args(&self, launch: &Launch) -> Result<Vec<String>> {

@@ -37,21 +37,46 @@ fn joined(a: Option<&str>, b: Option<&str>) -> Option<String> {
     }
 }
 
+const OPEN: &str = "<pasted_content id=\"";
+
+fn paste_parts<'a>(prefix: &'a str, rest: &'a str) -> Option<(&'a str, &'a str, &'a str)> {
+    let (id, body) = rest.split_once("\">")?;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    {
+        return None;
+    }
+    let (paste, tail) = body.split_once(&format!("</pasted_content id=\"{id}\">"))?;
+    // Only the complete envelope owns these five newlines. Keep any extra
+    // whitespace and the contents of inline tags verbatim.
+    if let (Some(before), Some(text), Some(after)) = (
+        prefix.strip_suffix("\n\n"),
+        paste.strip_prefix('\n').and_then(|p| p.strip_suffix('\n')),
+        tail.strip_prefix('\n'),
+    ) {
+        return Some((before, text, after));
+    }
+    Some((prefix, paste, tail))
+}
+
+// Never join separate pieces of a draft to manufacture a delivery match.
+pub(super) fn whole_paste(s: &str) -> Option<&str> {
+    let (prefix, rest) = s.split_once(OPEN)?;
+    let (before, text, after) = paste_parts(prefix, rest)?;
+    (before.is_empty() && after.is_empty()).then_some(text)
+}
+
 fn unpaste(mut s: &str) -> String {
     let mut out = String::new();
-    const OPEN: &str = "<pasted_content id=\"";
     while let Some((prefix, rest)) = s.split_once(OPEN) {
-        out.push_str(prefix);
-        if let Some((id, body)) = rest.split_once("\">")
-            && !id.is_empty()
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-            && let Some((paste, tail)) = body.split_once(&format!("</pasted_content id=\"{id}\">"))
-        {
-            out.push_str(paste);
-            s = tail;
+        if let Some((before, text, after)) = paste_parts(prefix, rest) {
+            out.push_str(before);
+            out.push_str(text);
+            s = after;
         } else {
+            out.push_str(prefix);
             out.push_str(OPEN);
             s = rest;
         }

@@ -105,6 +105,16 @@ pub(crate) struct Status {
     pub(crate) snapshot: Option<Value>,
     pub(crate) pen: Value,
 }
+impl Status {
+    pub(crate) fn send_digest(&self, text: &str) -> String {
+        let submitted = self.public["kind"]
+            .as_str()
+            .and_then(agents::find)
+            .and_then(|a| a.prompt_format())
+            .and_then(|f| (f.sent)(text));
+        events::digest(submitted.as_deref().unwrap_or(text))
+    }
+}
 pub(crate) fn status(name: &str) -> Result<Status> {
     let st = state::require(name, json!({"op":"status"}))?;
     status_from_pen(name, st)
@@ -217,24 +227,34 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
         {
             public.as_object_mut().unwrap().extend(fields.clone());
         }
-        if let Some(input) = snap["inputs"].as_array().and_then(|a| a.last()) {
+        if let Some((input, earlier)) = snap["inputs"].as_array().and_then(|a| a.split_last()) {
             public["last_input_at"] = input["t"].clone();
             let t = input["t"].as_f64().unwrap_or(0.0);
-            public["last_input_source"] =
-                json!(if st["recent_sends"]
-                    .as_array()
-                    .is_some_and(|a| a.iter().any(|r| r["digest"] == input["digest"]
-                        && r["t"].as_f64().unwrap_or(f64::MAX) <= t))
-                {
-                    "send"
-                } else if st["last_human_input"]
-                    .as_f64()
-                    .is_some_and(|h| h >= t - 2.0 && h <= t + 0.5)
-                {
-                    "human"
-                } else {
-                    "agent"
-                });
+            let format = adapter.and_then(|a| a.prompt_format());
+            // Don't reuse a send for a later turn that has the same unwrapped text.
+            let previous = format.as_ref().and_then(|_| earlier.last()?["t"].as_f64());
+            let unwrapped = format
+                .and_then(|f| (f.received)(snap["last_prompt"].as_str()?))
+                .map(events::digest);
+            let sent = st["recent_sends"].as_array().is_some_and(|a| {
+                a.iter().any(|r| {
+                    let at = r["t"].as_f64().unwrap_or(f64::MAX);
+                    at <= t
+                        && previous.is_none_or(|prev| at > prev)
+                        && (r["digest"] == input["digest"]
+                            || unwrapped.as_ref().is_some_and(|d| r["digest"] == *d))
+                })
+            });
+            public["last_input_source"] = json!(if sent {
+                "send"
+            } else if st["last_human_input"]
+                .as_f64()
+                .is_some_and(|h| h >= t - 2.0 && h <= t + 0.5)
+            {
+                "human"
+            } else {
+                "agent"
+            });
         }
         Some(snap)
     } else {
@@ -380,7 +400,7 @@ pub(crate) fn send_once(
     };
     let reply = state::request(
         name,
-        json!({"op":"send","instance":st.public["instance"],"request_id":request_id,"digest":events::digest(text),"force":force,"chunks":[{"data":B64.encode(body),"delay":0.3},{"data":B64.encode(b"\r")}]}),
+        json!({"op":"send","instance":st.public["instance"],"request_id":request_id,"digest":st.send_digest(text),"force":force,"chunks":[{"data":B64.encode(body),"delay":0.3},{"data":B64.encode(b"\r")}]}),
     )?;
     if reply["ok"] != true {
         return Err(Error::new(
@@ -407,28 +427,36 @@ pub(crate) fn confirmation(
 ) -> Result<Option<Value>> {
     let d = state::dir(name)?;
     let m = state::read(d.join("meta.json"));
+    let kind = m["kind"].as_str().unwrap_or("");
     let snap = events::read(
         &d,
         instance,
         Path::new(m["cwd"].as_str().unwrap_or("")),
-        m["kind"].as_str().unwrap_or(""),
+        kind,
     )?;
     let inputs = snap["inputs"].as_array().unwrap();
+    let format = agents::find(kind).and_then(|a| a.prompt_format());
+    let submitted = format.as_ref().and_then(|f| (f.sent)(text));
     let want = events::digest(text);
-    let merged = if inputs
-        .iter()
-        .any(|i| i["digest"] == want && i["t"].as_f64().unwrap_or(0.0) >= t0)
-    {
+    let rewritten = submitted.as_deref().map(events::digest);
+    let merged = if inputs.iter().any(|i| {
+        i["t"].as_f64().unwrap_or(0.0) >= t0
+            && (i["digest"] == want || rewritten.as_ref().is_some_and(|d| i["digest"] == *d))
+    }) {
         Some(false)
     } else if inputs
         .last()
         .is_some_and(|i| i["t"].as_f64().unwrap_or(0.0) >= t0)
-        && !events::normalize(text).is_empty()
-        && snap["last_prompt"]
-            .as_str()
-            .is_some_and(|p| events::normalize(p).contains(&events::normalize(text)))
+        && let Some(prompt) = snap["last_prompt"].as_str()
     {
-        Some(true)
+        let text = events::normalize(submitted.as_deref().unwrap_or(text));
+        if text.is_empty() {
+            None
+        } else if let Some(body) = format.and_then(|f| (f.received)(prompt)) {
+            (events::normalize(body) == text).then_some(false)
+        } else {
+            events::normalize(prompt).contains(&text).then_some(true)
+        }
     } else {
         None
     };

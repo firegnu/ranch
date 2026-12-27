@@ -41,7 +41,7 @@ corral transcript NAME --item ID
 
 | `kind` | 其余字段 |
 | --- | --- |
-| `user`、`assistant` | `text` 原文、`truncated`。用户插话也算 `user`，粘贴内容只去掉外包标签。`user` 另给 `images` 张数，不返回图片内容 |
+| `user`、`assistant` | `text` 原文、`truncated`。用户插话也算 `user`，粘贴内容只去掉外包标签和 Claude Code 随标签加的换行。`user` 另给 `images` 张数，不返回图片内容 |
 | `thinking` | `seconds` 为思考秒数，不知道为 `null`，不给正文 |
 | `tool` | `tool` 为原名。`action` 为 `read`、`edit`、`run`、`agent`、`other`。`target` 是路径、命令或 `null`，`truncated` 表示是否截短。`status` 为 `running`、`ok`、`failed`（含拒绝）、`unknown`（一轮已结束但没结果）。有结果才给耗时 `seconds`，否则为 `null`。`added`、`removed` 是改文件增删的行数，算不出或不属 `edit`（包括用命令改文件）时为 `null` |
 | `command` | `source` 为 `shell`（用户的 `!` 命令）或 `slash`（`/` 命令）。`text` 不带标签和 `!`，保留斜杠和参数，另有 `truncated`。输出合在同一条的细节里 |
