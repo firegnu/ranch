@@ -478,6 +478,112 @@ fn attachments_share_one_writer_and_transfer_ownership_without_restarting() {
     );
     lab.json(&["send", "lab/main", "forced", "--force"]);
 }
+
+fn claude_session() -> Lab {
+    let lab = Lab::new();
+    lab.recognized();
+    lab.event(
+        "SessionStart",
+        json!({"session_id":"main","cwd":"/tmp","transcript_path":lab.root.path().join("session.jsonl")}),
+    );
+    lab
+}
+
+fn submit_after_write(lab: &Lab, prompt: &str) {
+    eventually(|| lab.json(&["status", "lab/main"])["recent_sends"][0]["state"] == "written");
+    lab.event(
+        "UserPromptSubmit",
+        json!({"session_id":"main","prompt":prompt}),
+    );
+}
+
+fn claude_send(text: &str, prompt: &str) -> (Lab, Value) {
+    let lab = claude_session();
+    let sent = std::thread::scope(|scope| {
+        let sending = scope.spawn(|| lab.json(&["send", "lab/main", text, "--timeout", "2"]));
+        submit_after_write(&lab, prompt);
+        sending.join().unwrap()
+    });
+    (lab, sent)
+}
+
+fn pasted(text: &str) -> String {
+    format!("\n\n<pasted_content id=\"12\">\n{text}\n</pasted_content id=\"12\">\n")
+}
+
+#[test]
+fn claude_send_confirms_expanded_tabs() {
+    let (lab, sent) = claude_send("a\tbc\td", "a    bc    d");
+    assert_eq!(sent["confirmed"], true);
+    assert_eq!(sent["merged_with_draft"], false);
+    assert_eq!(
+        lab.json(&["status", "lab/main"])["last_input_source"],
+        "send"
+    );
+}
+
+#[test]
+fn claude_send_does_not_count_paste_markup_as_a_draft() {
+    let text = "一行  \n".repeat(40);
+    let (_, sent) = claude_send(&text, &pasted(&text));
+    assert_eq!(sent["confirmed"], true);
+    assert_eq!(sent["merged_with_draft"], false);
+    for (text, prompt) in [
+        ("甲\n\n乙", format!("草稿{}", pasted("甲\n\n乙"))),
+        ("短话", "草稿短话".to_owned()),
+    ] {
+        let (_, sent) = claude_send(text, &prompt);
+        assert_eq!(sent["merged_with_draft"], true);
+    }
+}
+
+#[test]
+fn claude_send_confirms_paste_with_expanded_tabs() {
+    let text = "a\tbc\td\n".repeat(40);
+    let (lab, sent) = claude_send(&text, &pasted(&"a    bc    d\n".repeat(40)));
+    assert_eq!(sent["confirmed"], true);
+    assert_eq!(sent["merged_with_draft"], false);
+    assert_eq!(
+        lab.json(&["status", "lab/main"])["last_input_source"],
+        "send"
+    );
+}
+
+#[test]
+fn claude_send_after_attributes_only_the_sent_paste_to_send() {
+    let lab = claude_session();
+    let text = "开头\n\n结尾";
+    let prompt = pasted(text);
+    lab.json(&[
+        "send",
+        "lab/main",
+        text,
+        "--after",
+        "lab/main",
+        "--timeout",
+        "5",
+    ]);
+    submit_after_write(&lab, &prompt);
+    eventually(|| lab.json(&["after", "lab/main"])["records"][0]["phase"] == "confirmed");
+    let source = || lab.json(&["status", "lab/main"])["last_input_source"].clone();
+    assert_eq!(source(), "send");
+    let result = &lab.json(&["after", "lab/main"])["records"][0]["result"];
+    assert_eq!(result["merged_with_draft"], false);
+    lab.event(
+        "UserPromptSubmit",
+        json!({"session_id":"main","prompt":prompt}),
+    );
+    assert_eq!(source(), "agent");
+    let (mut stream, _) = lab.attach(24, 80);
+    input(&mut stream, b'i', b"x");
+    eventually(|| lab.json(&["status", "lab/main"])["last_human_input"].is_number());
+    lab.event(
+        "UserPromptSubmit",
+        json!({"session_id":"main","prompt":prompt}),
+    );
+    assert_eq!(source(), "human");
+}
+
 #[test]
 fn events_filter_subagents_keep_full_reply_and_do_not_resend_unconfirmed_input() {
     let lab = Lab::new();

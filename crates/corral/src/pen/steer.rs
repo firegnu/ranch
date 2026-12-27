@@ -194,7 +194,7 @@ impl Pen {
         } else {
             text.as_bytes().to_vec()
         };
-        self.recent.push(json!({"t":now(),"digest":events::digest(text),"request_id":req["request_id"],"state":"accepted"}));
+        self.recent.push(json!({"t":now(),"digest":st.send_digest(text),"request_id":req["request_id"],"state":"accepted"}));
         if self.recent.len() > 10 {
             self.recent.remove(0);
         }

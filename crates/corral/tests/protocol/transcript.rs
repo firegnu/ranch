@@ -171,6 +171,19 @@ fn rewind_discards_abandoned_branch_but_pagination_crosses_compaction() {
 }
 
 #[test]
+fn claude_paste_removes_only_the_wrappers_own_newlines() {
+    let (lab, mut file) = session();
+    let text = "\n甲  \n\n乙\n";
+    let paste = super::pasted(text);
+    let prompt = format!("前\n\n{paste}\n\n后");
+    writeln!(file, "{}", row("u", "", "user", json!(prompt))).unwrap();
+    assert_eq!(
+        page(&lab, &[])["items"][0]["text"],
+        format!("前\n\n{text}\n\n后")
+    );
+}
+
+#[test]
 fn human_input_paste_and_commands_keep_literal_tags_and_pair_late_output() {
     let (lab, mut file) = session();
     let literal = "<bash-input>cmd</bash-input> 是标签，<pasted_content id=\"1\"> 也是";

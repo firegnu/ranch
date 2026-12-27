@@ -54,6 +54,12 @@ pub(crate) type SteerApi = fn(&Path, &str, &str) -> Result<Value>;
 /// Agent directory, expected main session, current request and answer. Runs off the pen loop.
 pub(crate) type AnswerApi = fn(&Path, &str, &Value, &Value) -> Result<Value>;
 
+/// Comparison only. Each side returns the changed text, or None to keep the original.
+pub(crate) struct PromptFormat {
+    pub sent: fn(&str) -> Option<String>,
+    pub received: fn(&str) -> Option<&str>,
+}
+
 pub(crate) trait Adapter: Sync {
     /// The program's file name that selects this adapter; also recorded as the agent's `kind`.
     fn kind(&self) -> &'static str;
@@ -94,6 +100,9 @@ pub(crate) trait Adapter: Sync {
         None
     }
     fn transcript(&self) -> Option<crate::transcript::Reader> {
+        None
+    }
+    fn prompt_format(&self) -> Option<PromptFormat> {
         None
     }
     /// Send the first prompt through the PTY once the editor is ready, instead of argv.

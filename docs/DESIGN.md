@@ -176,6 +176,12 @@ pen 解析到 OSC 10/11 的单色查询时，若此刻没有 writer（没有客�
   - 实现：R56b corral 本体、R56c pony 和派活表、技能，见方案第 14 节。
   - 回答请求（R58）：`interaction.request` 兼容新增主会话最前面的请求编号、种类和批准内容；存在子 agent 请求时不给该字段。`corral answer NAME --instance INSTANCE --request ID` 配合 `--option LABEL`、`--text TEXT`、`--allow-once` 或 `--approve-plan`，只走适配器可选的 `answer_api`。pen 核对实例、暂停、最近人工输入和最前面的请求，适配器核对公开会话文件与主会话，再向公开 requests 接口发送 `clientName:corral`。请求在有界线程执行，升级等待线程收回；不按键、不自动重发。成功、alreadyResolved、明确拒绝和结果不明分别返回，详见 CONTRACT。
 
+### 送达确认（R72，用户 12-27）
+
+Claude Code 把每个制表符换成四个空格，还会给整段粘贴加标签和换行。适配器给出比对用的正文。普通发送和 `--after` 按展开制表符后的文字给 pen 记摘要，终端仍写原文。确认时保留原有的输入摘要匹配，再用最新输入去掉粘贴包装后的正文区分整段送达和混入草稿。读会话也用同一套去包装规则。
+
+`status` 只按整段摘要认发送来源，Claude Code 的发送记录还须晚于上一条输入，以免下一轮重复的文字沿用旧来源。事件和游标保留原始记录，普通发送和新建的 `--after` 不用换共用 helper 或重开 agent。`--steer` 的发送摘要由 pen 算，旧 pen 仍按原文算，带制表符的插话可能标成 `agent`。paddock 不用动。
+
 ### 读主会话（R71，用户 12-27）
 
 paddock 的聊天视图和终端用同一个 agent。只在调用 `corral transcript` 时读事件快照指向的主会话文件，不复制会话、不建索引、不写日志。沿用 `Adapter`，可选的 `transcript` 提供读取函数，缺省不支持。各家识别自己的记录、工具、结果和退回，公用层负责编号、输出、截断、游标、翻页、重置和错误。具体约定见 CONTRACT。
