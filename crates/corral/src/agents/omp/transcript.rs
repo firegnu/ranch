@@ -1,7 +1,7 @@
 //! omp keeps background records off the active branch and records tool starts separately.
 use super::super::transcript::{
     Edit, timestamp,
-    tree::{Branch, Conversation, Format, Tool},
+    tree::{Branch, Conversation, FileEdit, Format, Tool},
 };
 use crate::transcript::{Item, Page};
 use serde_json::Value;
@@ -13,7 +13,9 @@ pub(super) fn read(file: &File, _: &Value, page: &mut Page) -> io::Result<()> {
     let mut more = true;
     let mut pending = None;
     loop {
-        let needed = more && (pending.is_some() || chat.needs_earlier(page));
+        // On a split delta the checkpoint is already at the end of the
+        // snapshot. Revisit its results until we reach the last item sent.
+        let needed = more && (page.resuming() || pending.is_some() || chat.needs_earlier(page));
         let entry = branch.next(page, needed, |row| row.get("activeLeafId"))?;
         // A streamed tool can start just before its assistant message is saved.
         // Hold that message until we've passed the adjacent start records.
@@ -91,6 +93,15 @@ struct Session {
     starts: HashMap<String, f64>,
 }
 
+fn numbered_diff(diff: &str, details: bool) -> Edit {
+    let lines = diff.split_inclusive('\n').filter_map(|line| {
+        let (number, body) = line.get(1..)?.split_once('|')?;
+        number.parse::<usize>().ok()?;
+        Some((line.as_bytes()[0], body))
+    });
+    Edit::from_lines(lines, details)
+}
+
 impl Format for Session {
     fn tool(&mut self, block: &Value, msg: &Value, details: bool) -> Tool {
         let data = &msg["details"];
@@ -109,19 +120,52 @@ impl Format for Session {
             let elapsed = msg["timestamp"].as_f64()? - start;
             (elapsed >= 0.).then_some(elapsed / 1000.)
         });
-        let edit = data["diff"].as_str().map(|diff| {
-            let lines = diff.split_inclusive('\n').filter_map(|line| {
-                let (number, body) = line.get(1..)?.split_once('|')?;
-                number.parse::<usize>().ok()?;
-                Some((line.as_bytes()[0], body))
-            });
-            Edit::from_lines(lines, details)
-        });
+        let edit = if block["arguments"]["path"].is_string() {
+            data["diff"]
+                .as_str()
+                .map(|diff| numbered_diff(diff, details))
+        } else {
+            None
+        };
         Tool {
             action,
             seconds,
             edit,
             persisted: !data["meta"]["truncation"]["artifactId"].is_null(),
         }
+    }
+
+    fn edit_files<'a>(&self, input: &'a Value, msg: &'a Value, details: bool) -> Vec<FileEdit<'a>> {
+        let Some(script) = input["input"].as_str() else {
+            return vec![];
+        };
+        let data = &msg["details"];
+        if let Some(files) = data["perFileResults"].as_array().filter(|v| !v.is_empty()) {
+            return files
+                .iter()
+                .map(|file| file_edit(file, false, details))
+                .collect();
+        }
+        let mut file = file_edit(data, msg["isError"] == true, details);
+        if file.path.is_none() && file.status == "failed" {
+            file.path = script
+                .lines()
+                .find_map(|line| line.strip_prefix("@@:open "))
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+        }
+        vec![file]
+    }
+}
+
+fn file_edit(file: &Value, failed: bool, details: bool) -> FileEdit<'_> {
+    let failed = failed || file["isError"] == true || !file["rejected"].is_null();
+    FileEdit {
+        path: file["path"].as_str(),
+        status: if failed { "failed" } else { "ok" },
+        edit: file["diff"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(|diff| numbered_diff(diff, details)),
     }
 }

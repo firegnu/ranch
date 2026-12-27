@@ -143,8 +143,22 @@ pub struct Tool {
     pub edit: Option<Edit>,
 }
 
+pub struct FileEdit<'a> {
+    pub path: Option<&'a str>,
+    pub status: &'static str,
+    pub edit: Option<Edit>,
+}
+
 pub trait Format {
     fn tool(&mut self, block: &Value, msg: &Value, details: bool) -> Tool;
+    fn edit_files<'a>(
+        &self,
+        _input: &'a Value,
+        _msg: &'a Value,
+        _details: bool,
+    ) -> Vec<FileEdit<'a>> {
+        vec![]
+    }
     fn skill(&self, _text: &str) -> Option<String> {
         None
     }
@@ -309,45 +323,66 @@ impl<F: Format> Conversation<F> {
         let msg = result.as_ref().map_or(&Value::Null, |(_, msg)| msg);
         let tool = self.format.tool(block, msg, page.details());
         let output = page.details().then(|| text(&msg["content"])).flatten();
-        let mut changes = vec![];
-        let mut counts = None;
-        if status == "ok"
-            && tool.action == "edit"
-            && let Some(file) = target
-        {
-            if name == "edit"
-                && let Some(edit) = &tool.edit
+        let files =
+            if name == "edit" && tool.action == "edit" && target.is_none() && result.is_some() {
+                self.format.edit_files(input, msg, page.details())
+            } else {
+                vec![]
+            };
+        let single = FileEdit {
+            path: target,
+            status,
+            edit: tool.edit.filter(|_| status == "ok"),
+        };
+        let parts = if files.is_empty() {
+            std::slice::from_ref(&single)
+        } else {
+            &files
+        };
+        for (i, part) in parts.iter().enumerate().rev() {
+            let mut changes = vec![];
+            let mut counts = None;
+            if tool.action == "edit"
+                && let Some(file) = part.path
             {
-                counts = edit.counts;
-                changes.push(Change {
-                    file,
-                    old: edit.old.as_deref(),
-                    new: edit.new.as_deref(),
-                });
-            } else if name == "write" {
-                changes.push(Change {
-                    file,
-                    old: None,
-                    new: input["content"].as_str(),
-                });
+                if name == "edit"
+                    && let Some(edit) = &part.edit
+                {
+                    counts = edit.counts;
+                    changes.push(Change {
+                        file,
+                        old: edit.old.as_deref(),
+                        new: edit.new.as_deref(),
+                    });
+                } else if name == "write" && part.status == "ok" {
+                    changes.push(Change {
+                        file,
+                        old: None,
+                        new: input["content"].as_str(),
+                    });
+                }
+            }
+            if !page.push_part(
+                pos,
+                i,
+                at,
+                changed,
+                Item::Tool {
+                    name,
+                    action: tool.action,
+                    target: part.path,
+                    status: part.status,
+                    seconds: tool.seconds,
+                    counts,
+                    input,
+                    output: output.as_deref(),
+                    persisted: tool.persisted,
+                    changes,
+                },
+            ) {
+                return false;
             }
         }
-        page.push(
-            pos,
-            at,
-            changed,
-            Item::Tool {
-                name,
-                action: tool.action,
-                target,
-                status,
-                seconds: tool.seconds,
-                counts,
-                input,
-                output: output.as_deref(),
-                persisted: tool.persisted,
-                changes,
-            },
-        )
+        true
     }
 }

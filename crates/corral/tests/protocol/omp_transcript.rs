@@ -245,7 +245,7 @@ fn numbered_diff_write_and_device() {
             "a",
             "",
             json!({"role":"assistant","content":[
-                {"type":"toolCall","id":"e","name":"edit","arguments":{"path":"x"}},
+                {"type":"toolCall","id":"e","name":"edit","arguments":{"path":"x","old_string":"old","new_string":"new\nmore"}},
                 {"type":"toolCall","id":"w","name":"write","arguments":{"path":"y","content":"full"}},
                 {"type":"toolCall","id":"d","name":"write","arguments":{"path":"xd://device","content":"action"}}
             ]}),
@@ -266,6 +266,7 @@ fn numbered_diff_write_and_device() {
     }
     let items = &page(&lab, &[])["items"];
     let edit = &items[0];
+    assert_eq!(edit["target"], "x");
     assert_eq!(edit["added"], 3);
     assert_eq!(edit["removed"], 2);
     assert!(edit["seconds"].is_null());
@@ -281,6 +282,140 @@ fn numbered_diff_write_and_device() {
     assert_eq!(change["new"]["text"], "full");
     assert_eq!(items[2]["action"], "other");
     assert!(detail(&lab, &items[2])["changes"].is_null());
+}
+
+#[test]
+fn input_edit_keeps_applied_changes_and_falls_back_to_open_on_failure() {
+    let lab = start();
+    let mut f = file(&lab, "s");
+    let call = row(
+        "a",
+        "",
+        json!({"role":"assistant","content":[
+            {"type":"toolCall","name":"edit","id":"x","arguments":{"input":"@@:open x\n@@:find\none\n@@:rep\ntwo"}},
+            {"type":"toolCall","name":"edit","id":"y","arguments":{"input":"@@:open y\n@@:find\nold\n@@:rep\nnew\n@@:find\nmissing\n@@:rep"}},
+            {"type":"toolCall","name":"edit","id":"z","arguments":{"input":"@@:open dir/a b\n@@:find\nmissing\n@@:rep"}},
+            {"type":"toolCall","name":"edit","id":"u","arguments":{"input":"unknown"}}
+        ]}),
+    );
+    writeln!(f, "{call}").unwrap();
+    for (id, parent, details) in [
+        ("x", "a", json!({"path":"/x","diff":"-1|one\n+1|two"})),
+        (
+            "y",
+            "x",
+            json!({"path":"/y","diff":"-2|old\n+2|new","rejected":"missing"}),
+        ),
+        ("z", "y", json!({"diff":"","errorKind":"missing"})),
+        ("u", "z", json!({"diff":"","errorKind":"invalid"})),
+    ] {
+        let result = row(
+            id,
+            parent,
+            json!({"role":"toolResult","toolCallId":id,"isError":id!="x","details":details}),
+        );
+        writeln!(f, "{result}").unwrap();
+    }
+    let items = &page(&lab, &[])["items"];
+    for (item, path, status, old, new) in [
+        (&items[0], "/x", "ok", "one\n", "two"),
+        (&items[1], "/y", "failed", "old\n", "new"),
+    ] {
+        assert_eq!(item["target"], path);
+        assert_eq!(item["status"], status);
+        assert_eq!(item["added"], 1);
+        assert_eq!(item["removed"], 1);
+        let change = &detail(&lab, item)["changes"][0];
+        assert_eq!(change["file"], path);
+        assert_eq!(change["old"]["text"], old);
+        assert_eq!(change["new"]["text"], new);
+    }
+    assert_eq!(items[2]["target"], "dir/a b");
+    assert!(items[3]["target"].is_null());
+    for item in [&items[2], &items[3]] {
+        assert_eq!(item["status"], "failed");
+        assert!(item["added"].is_null() && item["removed"].is_null());
+        assert!(detail(&lab, item)["changes"].is_null());
+    }
+}
+
+#[test]
+fn input_edits_page_by_file_without_renumbering_other_blocks() {
+    let lab = start();
+    event(&lab, "s", "before_agent_start");
+    let mut f = file(&lab, "s");
+    let call = row(
+        "a",
+        "",
+        json!({"role":"assistant","stopReason":"toolUse","content":[
+            {"type":"toolCall","name":"edit","id":"x","arguments":{"input":"@@:open a\n@@:find\nA\n@@:rep\nB\n@@:open b\n@@:find\nC\n@@:rep"}},
+            {"type":"toolCall","name":"edit","id":"y","arguments":{"input":"@@:open c\n@@:find\nD\n@@:rep\nE\nF\n@@:open d\n@@:find\nG\n@@:rep"}},
+            {"type":"text","text":"tail"}
+        ]}),
+    );
+    writeln!(f, "{call}").unwrap();
+    let running = page(&lab, &[]);
+    for i in 0..2 {
+        assert_eq!(running["items"][i]["status"], "running");
+    }
+    let x = row(
+        "b",
+        "a",
+        json!({"role":"toolResult","toolCallId":"x","isError":false,"details":{
+        "diff":"-1|A\n+1|B\n-3|C","perFileResults":[
+            {"path":"/a","diff":"-1|A\n+1|B"},{"path":"/b","diff":"-3|C"}
+        ]}}),
+    );
+    let y = row(
+        "c",
+        "b",
+        json!({"role":"toolResult","toolCallId":"y","isError":true,"details":{
+        "diff":"-2|D\n+2|E\n+3|F","perFileResults":[
+            {"path":"/c","diff":"-2|D\n+2|E\n+3|F"},{"path":"/d","diff":"","rejected":"missing"}
+        ]}}),
+    );
+    writeln!(f, "{x}\n{y}").unwrap();
+    let items = &page(&lab, &[])["items"];
+    assert_eq!(items.as_array().unwrap().len(), 5);
+    assert_eq!(items[0]["id"], running["items"][0]["id"]);
+    assert_eq!(items[2]["id"], running["items"][1]["id"]);
+    assert_eq!(items[4], running["items"][2]);
+    for (item, path, added, old, new) in [
+        (&items[0], "/a", 1, "A\n", "B"),
+        (&items[1], "/b", 0, "C", ""),
+        (&items[2], "/c", 2, "D\n", "E\nF"),
+    ] {
+        assert_eq!(item["target"], path);
+        assert_eq!(item["status"], "ok");
+        assert_eq!(item["added"], added);
+        assert_eq!(item["removed"], 1);
+        let changes = &detail(&lab, item)["changes"];
+        assert_eq!(changes.as_array().unwrap().len(), 1);
+        assert_eq!(changes[0]["file"], path);
+        assert_eq!(changes[0]["old"]["text"], old);
+        assert_eq!(changes[0]["new"]["text"], new);
+    }
+    assert_eq!(items[3]["target"], "/d");
+    assert_eq!(items[3]["status"], "failed");
+    assert!(items[3]["added"].is_null() && items[3]["removed"].is_null());
+    assert!(detail(&lab, &items[3])["changes"].is_null());
+
+    let mut delta = running;
+    for i in 0..4 {
+        delta = page(
+            &lab,
+            &["--after", delta["after"].as_str().unwrap(), "--limit", "1"],
+        );
+        assert_eq!(delta["items"], json!([items[i]]));
+        assert_eq!(delta["more"], i < 3);
+    }
+    assert_eq!(after(&lab, &delta)["items"], json!([]));
+    let mut p = page(&lab, &["--limit", "1"]);
+    for i in (0..4).rev() {
+        p = before(&lab, &p);
+        assert_eq!(p["items"], json!([items[i]]));
+    }
+    assert!(p["before"].is_null());
 }
 
 #[test]
