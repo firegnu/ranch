@@ -5,6 +5,8 @@ use crate::Result;
 use serde_json::{Value, json};
 use std::{path::PathBuf, process::Command};
 
+mod transcript;
+
 // A linked worktree and its main checkout share the latter's local settings.
 // Outside a repo Claude starts at cwd. An unresolved Git marker is ambiguous.
 fn project_root(launch: &Launch) -> Option<PathBuf> {
@@ -85,6 +87,13 @@ printf '%s' "${{__corral_input%.}}" | (
     None
 }
 
+fn interrupted(text: &str) -> bool {
+    matches!(
+        text,
+        "[Request interrupted by user]" | "[Request interrupted by user for tool use]"
+    )
+}
+
 pub struct Claude;
 impl Adapter for Claude {
     fn kind(&self) -> &'static str {
@@ -92,6 +101,9 @@ impl Adapter for Claude {
     }
     fn steer_key(&self) -> Option<&'static [u8]> {
         Some(b"\r")
+    }
+    fn transcript(&self) -> Option<crate::transcript::Reader> {
+        Some(transcript::read)
     }
     /// Hooks go in through `--settings` and apply together with those in the user's own settings.
     fn hook_args(&self, launch: &Launch) -> Result<Vec<String>> {
@@ -149,11 +161,7 @@ impl Adapter for Claude {
                             .then(|| blocks[0]["text"].as_str())
                             .flatten()
                     })?;
-                    if !matches!(
-                        text,
-                        "[Request interrupted by user]"
-                            | "[Request interrupted by user for tool use]"
-                    ) {
+                    if !interrupted(text) {
                         return None;
                     }
                     let t = super::transcript::timestamp(record["timestamp"].as_str()?)?;

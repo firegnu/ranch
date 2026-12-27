@@ -3,6 +3,8 @@
 mod common;
 #[path = "protocol/history.rs"]
 mod history;
+#[path = "protocol/transcript.rs"]
+mod transcript;
 use serde_json::{Value, json};
 use std::{
     fs,

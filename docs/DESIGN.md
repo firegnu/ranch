@@ -176,6 +176,18 @@ pen 解析到 OSC 10/11 的单色查询时，若此刻没有 writer（没有客�
   - 实现：R56b corral 本体、R56c pony 和派活表、技能，见方案第 14 节。
   - 回答请求（R58）：`interaction.request` 兼容新增主会话最前面的请求编号、种类和批准内容；存在子 agent 请求时不给该字段。`corral answer NAME --instance INSTANCE --request ID` 配合 `--option LABEL`、`--text TEXT`、`--allow-once` 或 `--approve-plan`，只走适配器可选的 `answer_api`。pen 核对实例、暂停、最近人工输入和最前面的请求，适配器核对公开会话文件与主会话，再向公开 requests 接口发送 `clientName:corral`。请求在有界线程执行，升级等待线程收回；不按键、不自动重发。成功、alreadyResolved、明确拒绝和结果不明分别返回，详见 CONTRACT。
 
+### 读主会话（R71，用户 12-27）
+
+paddock 的聊天视图和终端用同一个 agent。只在调用 `corral transcript` 时读事件快照指向的主会话文件，不复制会话、不建索引、不写日志。沿用 `Adapter`，可选的 `transcript` 提供读取函数，缺省不支持。各家识别自己的记录、工具、结果和退回，公用层负责编号、输出、截断、游标、翻页、重置和错误。具体约定见 CONTRACT。
+
+从文件末尾分块往前读，先遇到结果再遇到调用，配对后才把一条交给公用层。编号用会话内的记录位置和块序号，结果更新仍用原编号。游标绑定实例、会话、文件和已读末尾的校验值，不装正文。接着读时只需回查有变化的旧项，往前翻或取细节也要核对后面有没有退回。并行工具会共用父节点，不能只保留从末条记录沿父指针走到的行。
+
+| 来源 | 记录和编号 | 工具、思考与事件 | 退回和限制 |
+| --- | --- | --- | --- |
+| Claude Code（本次接入） | JSONL 中的用户、插话、命令和回复块，同一回复可分多行 | 按 `tool_use_id` 配对，思考只取时长，认压缩、打断和最终错误 | 新提问的父节点可指回旧位置，压缩用 `logicalParentUuid` 接回去。写完一块才看得见 |
+| Codex（仅对照） | `event_msg` 的 `item_completed` 按 `item.id` 区分 `UserMessage`、`AgentMessage` | `Reasoning` 只取时长，`CommandExecution` 有命令、输出、退出码和时长，`FileChange` 有改动和状态，`ContextCompaction`、`turn_aborted` 对应压缩、打断 | 退回换文件。仅有完成记录时不能报正在跑，也不能推断未给出的工具细节 |
+| canter（仅对照） | `events.jsonl` 按 `seq` 递增，取 `item.completed` 的 `userMessage`、`agentMessage` 和 `item.id`，毫秒换秒 | 被打断的模型片段有状态。公开约定不保证工具细节、思考或压缩记录 | 按轮处理追加的 `session.rewound`（仅 `rewindConversation:true`）和 `turn.retracted`，不看父指针 |
+
 ### 干活时显式插话（R57b，用户 11-09）
 
 - 新增 `corral send NAME TEXT --steer`；不加参数的 send 和 `send --after` 完全沿用旧路径。`--steer` 与 `--after` 互斥，避免自动提醒变成当前任务的修正。idle 照常送；working 由适配器声明提交方式，Claude Code、Codex、omp 用 Enter 并以输入事件确认；canter 从 R57e 起走公开 input 接口。pi 的追加 input 尚未成为可确认的归一化输入，Kimi 的 Ctrl+S 没有可靠输入回执，暂不开；amp、agy 也不开。
