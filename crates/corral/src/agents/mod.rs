@@ -93,6 +93,9 @@ pub(crate) trait Adapter: Sync {
     fn answer_api(&self) -> Option<AnswerApi> {
         None
     }
+    fn transcript(&self) -> Option<crate::transcript::Reader> {
+        None
+    }
     /// Send the first prompt through the PTY once the editor is ready, instead of argv.
     fn prompt_via_terminal(&self) -> bool {
         false

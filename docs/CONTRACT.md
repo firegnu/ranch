@@ -4,6 +4,62 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
+## `corral transcript`（R71）
+
+`corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false}`。`transcript` 表示这一家接了读会话，目前只有 Claude Code。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
+
+以下命令只读主会话，在 agent 所在机器上运行，本地和经 ssh 调用一样。成功时退出码 0，标准输出一行 JSON。只在查询时读取，不另存会话，不记正文到日志。原文、命令、参数和输出可能含私人信息。
+
+```text
+corral transcript NAME [--limit N]
+corral transcript NAME --after CURSOR [--limit N]
+corral transcript NAME --before CURSOR [--limit N]
+corral transcript NAME --item ID
+```
+
+前三种返回相同格式的列表。`N` 默认 50，范围 1 到 200。下面是示意，编号和游标只供原样传回。
+
+```json
+{"ok":true,"name":"demo/main","instance":"8a99340f6a6f","session":"demo-session","reset":false,
+ "items":[
+  {"id":"u1","kind":"user","at":1798340122.05,"text":"跑一下测试","truncated":false,"images":0},
+  {"id":"t1","kind":"thinking","at":1798340125.1,"seconds":2.4},
+  {"id":"a1","kind":"assistant","at":1798340125.99,"text":"好。","truncated":false},
+  {"id":"c1","kind":"tool","at":1798340126.02,"tool":"Bash","action":"run","target":"cargo test",
+   "truncated":false,"status":"running","seconds":null,"added":null,"removed":null}],
+ "after":"…","before":null,"more":false}
+```
+
+**翻页与更新**
+
+- 不带游标取最后一段。刚启动还没有会话时，`session` 为 `null`，`items` 为空。每段总是从旧到新，`at` 是 Unix 秒，可以有小数。`id` 在会话中唯一，条目更新时不变。
+- 用最早一页的 `before` 向前翻，值为 `null` 表示已到头。另存最新的 `after` 用来轮询，往前翻时保留轮询位置。
+- `--after` 给新条目和变了的旧条目。按 `id` 整条替换，没见过的按会话顺序插入。没有变化时 `items` 为空。`more:true` 表示还有增量要取，带返回的 `after` 继续。工具有结果、没有结果但这一轮已结束、命令补了输出，都可能重发原条目。已展开的细节也要重新取。
+- 换会话（含 `/clear`、`/resume`）、退回旧提问、同名 agent 重开、文件变短或游标与记录对不上时，`--after` 和 `--before` 都给 `reset:true` 和当前会话最后一段。清掉原有条目、细节和两个游标，从这段重新开始。被退掉的条目不再给。压缩前的内容仍能往前翻到。
+
+**条目**
+
+| `kind` | 其余字段 |
+| --- | --- |
+| `user`、`assistant` | `text` 原文、`truncated`。用户插话也算 `user`，粘贴内容只去掉外包标签。`user` 另给 `images` 张数，不返回图片内容 |
+| `thinking` | `seconds` 为思考秒数，不知道为 `null`，不给正文 |
+| `tool` | `tool` 为原名。`action` 为 `read`、`edit`、`run`、`agent`、`other`。`target` 是路径、命令或 `null`，`truncated` 表示是否截短。`status` 为 `running`、`ok`、`failed`（含拒绝）、`unknown`（一轮已结束但没结果）。有结果才给耗时 `seconds`，否则为 `null`。`added`、`removed` 是改文件增删的行数，算不出或不属 `edit`（包括用命令改文件）时为 `null` |
+| `command` | `source` 为 `shell`（用户的 `!` 命令）或 `slash`（`/` 命令）。`text` 不带标签和 `!`，保留斜杠和参数，另有 `truncated`。输出合在同一条的细节里 |
+| `event` | `event` 为 `compacted`、`interrupted`、`error`。出错的 `text` 给原因，其他为 `null` |
+| `other` | 不认识的会话内容，`text` 为 `null`。无关的内部行、坏行跳过，末尾没写完的一行留到下次 |
+
+**按编号取细节**
+
+`--item ID` 返回 `ok`、`name`、`instance`、`session`、`item`、`detail`。`item` 和列表里的条目相同。`detail` 的 `input` 是调用参数的 JSON 文字，`output` 是结果文字，`changes` 是改动数组，每项有路径 `file` 和改动前后的 `old`、`new`。没有的值为 `null`。用户命令只提供输出。列表里截短的消息另给 `detail.text`。每段文字（`input`、`output`、`old`、`new`、`text`）形如 `{"text":"…","truncated":false}`。
+
+列表文字每条最多 64 KiB，`target` 最多 4 KiB，细节每段最多 256 KiB，按完整 Unicode 字符截取，截短时 `truncated:true`。一次输出约 2 MiB 以内，列表装不下时少给几条，按相应方向继续翻。单条细节经 JSON 转义后仍超限时，每段上限降到 64 KiB。工具把过长的输出另存到文件时，只给会话记录里的部分并标明截短。
+
+**错误和限制**
+
+- 不支持读会话退出 9、`unsupported`。会话文件读不了退出 1、`transcript_unreadable`。编号不在当前会话退出 1、`item_not_found`。游标格式错误、参数冲突或条数越界退出 1、`usage`。agent 不在运行照旧退出 2、`not_found`。
+- Claude Code 一段文字说完才写入，退回要到下一句写入才看得出。工具用时包含等批准的时间。子 agent 自己的会话不在里面。记录格式由各家内部使用，升级后可能需要跟着适配。
+- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code 也能读，不用换 helper。
+
 ## `corral quota`（R68）
 
 不带参数。一次返回本机已有的额度，不等网络。标准输出一行 JSON，退出码 0。固定按 Claude Code、Codex、agy 的顺序列出，某一家读不到不影响另外两家。下例数字为示意。

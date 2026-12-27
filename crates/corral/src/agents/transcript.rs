@@ -80,3 +80,57 @@ pub(super) fn timestamp(text: &str) -> Option<f64> {
     }
     Some(seconds as f64 + f64::from(number(20, 23)?) / 1000.0)
 }
+
+/// Complete JSONL records in reverse order. Offsets include the newline, so a
+/// partial record at a check point becomes new only when its writer finishes.
+pub(super) struct Rows<'a> {
+    file: &'a File,
+    start: u64,
+    buf: Vec<u8>,
+}
+
+impl<'a> Rows<'a> {
+    pub(super) fn new(file: &'a File, end: u64) -> Self {
+        Self {
+            file,
+            start: end,
+            buf: vec![],
+        }
+    }
+
+    pub(super) fn end(&self) -> u64 {
+        self.start + self.buf.len() as u64
+    }
+
+    pub(super) fn next(&mut self) -> std::io::Result<Option<(u64, Value)>> {
+        use std::os::unix::fs::FileExt;
+        loop {
+            if self.end() == 0 {
+                return Ok(None);
+            }
+            let n = self.buf.len();
+            let previous = self.buf[..n.saturating_sub(1)]
+                .iter()
+                .rposition(|&b| b == b'\n');
+            if previous.is_none() && self.start > 0 {
+                // Grow geometrically only for records crossing several blocks.
+                let add = self.start.min(n.max(64 * 1024) as u64) as usize;
+                self.start -= add as u64;
+                self.buf.resize(n + add, 0);
+                self.buf.copy_within(..n, add);
+                self.file.read_exact_at(&mut self.buf[..add], self.start)?;
+                continue;
+            }
+            let begin = previous.map_or(0, |i| i + 1);
+            let end = self.end();
+            let line = &self.buf[begin..];
+            let row = line
+                .strip_suffix(b"\n")
+                .and_then(|s| serde_json::from_slice(s).ok());
+            self.buf.truncate(begin);
+            if let Some(row) = row {
+                return Ok(Some((end, row)));
+            }
+        }
+    }
+}

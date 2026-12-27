@@ -116,7 +116,12 @@ pub(crate) fn status_from_pen(name: &str, st: Value) -> Result<Status> {
     let mut public = json!({"ok":true,"name":name,"instance":st["instance"],"kind":m["kind"],"proto":st["proto"],"state":"unknown","state_started":null,"last_tool":null,"turn_started":null,"last_event":null,"last_event_at":null,"last_input_at":null,"last_input_source":null,"title":st["title"],"last_output":st["last_output"],"idle_for":st["last_output"].as_f64().map(|t|((now()-t)*1000.0).round()/1000.0),"attached":st["attached"],"last_human_input":st["last_human_input"],"started":st["started"],"labels":labels,"paused":st["paused"] == true,"paused_at":st["paused_at"]});
     public["sandbox"] = crate::sandbox::public(&m);
     public["started_by"] = state::started_by(&m, &st["instance"]);
-    if let Some(adapter) = agents::find(m["kind"].as_str().unwrap_or(""))
+    let adapter = agents::find(m["kind"].as_str().unwrap_or(""));
+    public["supports"] = json!({
+        "transcript": adapter.is_some_and(|a| a.transcript().is_some()),
+        "answer": st["capabilities"]["answer"] == 1 && adapter.is_some_and(|a| a.answer_api().is_some())
+    });
+    if let Some(adapter) = adapter
         && !adapter.unsupported().is_empty()
     {
         public["unsupported"] = json!(adapter.unsupported());
@@ -511,6 +516,9 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
             "corral start|send|keys|status|wait|reply|where|ls|read|attach|stop|pause|resume|upgrade|recover|after|guide|install-skills|integration|terminal-colors|quota"
         );
         println!("corral history [--since UNIX_SECONDS]");
+        println!(
+            "corral transcript NAME [[--after CURSOR | --before CURSOR] [--limit N] | --item ID]"
+        );
         return Ok(None);
     }
     let help = match op {
@@ -535,6 +543,7 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
         "upgrade" | "recover" => Some("[--all|NAME] [--exe PATH]"),
         "ls" | "guide" | "quota" => Some(""),
         "history" => Some("[--since UNIX_SECONDS]"),
+        "transcript" => Some("NAME [[--after CURSOR | --before CURSOR] [--limit N] | --item ID]"),
         "install-skills" => Some(
             "[--target all|claude|codex|gemini] [--project DIR] [--remove] [--dry-run] [--yes]",
         ),
@@ -696,6 +705,7 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
         "wait" => (&[], &["--timeout", "--quiet"]),
         "stop" => (&[], &["--timeout"]),
         "history" => (&[], &["--since"]),
+        "transcript" => (&[], &["--limit", "--after", "--before", "--item"]),
         "read" => (&[], &["--bytes"]),
         "attach" => (&["--wait"], &[]),
         "status" | "reply" | "where" | "ls" | "keys" | "pause" | "resume" => (&[], &[]),
@@ -858,6 +868,18 @@ pub fn run(args: &[String]) -> Result<Option<Value>> {
             ready
         }
         "status" => status(name)?.public,
+        "transcript" => {
+            if parsed.options.values().any(|v| v.len() != 1) {
+                return Err(usage("duplicate transcript option"));
+            }
+            crate::transcript::query(
+                name,
+                parsed.get("--limit"),
+                parsed.get("--after"),
+                parsed.get("--before"),
+                parsed.get("--item"),
+            )?
+        }
         "pause" | "resume" => {
             let meta = state::read(state::dir(name)?.join("meta.json"));
             if let Err(error) = agents::check_supported(meta["kind"].as_str().unwrap_or(""), op)

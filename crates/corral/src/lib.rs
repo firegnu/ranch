@@ -20,6 +20,7 @@ mod skills;
 mod state;
 mod terminal;
 mod terminal_colors;
+mod transcript;
 mod trust;
 mod upgrade;
 use serde_json::{Value, json};
