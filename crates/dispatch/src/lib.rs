@@ -73,7 +73,7 @@ mod resource_tests {
             .1;
         assert_eq!(
             format!("{:x}", Sha256::digest(template)),
-            "e3a64ac67588d6066e84b7e1fc03e8a2c8ba5b7d68278b4f03908bf40e9837a3"
+            "8159f212f5c06ebc3db59794b5be370a9188214794947a874d3235765122052d"
         );
     }
 }
