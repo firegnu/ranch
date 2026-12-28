@@ -435,27 +435,40 @@ impl Conversation {
     }
 }
 
-fn read_file(file: &File, end: u64, page: &mut Page, current: bool) -> io::Result<Option<Value>> {
+fn read_file(
+    file: &File,
+    end: u64,
+    page: &mut Page,
+    current: bool,
+    more: &mut bool,
+) -> io::Result<Option<Value>> {
     let mut rows = Rows::new(file, end);
     let mut chat = Conversation::default();
     if !current {
         chat.closed = Some(0);
     }
     let mut base = None;
-    loop {
-        if !chat.needs_earlier(page, current, rows.end()) {
-            return Ok(None);
-        }
+    while *more && chat.needs_earlier(page, current, rows.end()) || page.needs_settings(rows.end())
+    {
         let Some((pos, row)) = rows.next()? else {
             break;
         };
         if rows.end() == 0 && row["type"] == "session_meta" {
             base = row["payload"].get("history_base").cloned();
-        } else if !chat.visit(page, pos, row) {
-            return Ok(None);
+        } else if row["type"] == "turn_context" {
+            if current {
+                page.settings_record(rows.end(), pos);
+            }
+            if page.needs_settings(pos) {
+                let data = &row["payload"];
+                page.set_settings(&data["model"], &data["effort"]);
+            }
+        } else if *more && (!current || pos <= page.end) {
+            *more = chat.visit(page, pos, row);
         }
     }
-    Ok(if chat.flush(page) { base } else { None })
+    *more = *more && chat.flush(page);
+    Ok(base.filter(|_| *more || page.needs_settings(0)))
 }
 
 fn find(dir: &Path, suffix: &str, depth: usize) -> Option<PathBuf> {
@@ -500,7 +513,8 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
     let mut path = PathBuf::from(snap["transcript_path"].as_str().unwrap());
     let mut seen = HashSet::new();
     seen.insert(path.clone());
-    let mut base = read_file(file, page.end, page, true)?;
+    let mut more = true;
+    let mut base = read_file(file, page.size, page, true, &mut more)?;
     while let Some(history) = base
         && let Some(id) = history["thread_id"].as_str().filter(|s| !s.is_empty())
         && let Some(len) = history["end_byte_offset"].as_u64()
@@ -509,7 +523,7 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
     {
         path = found;
         page.previous_file(len);
-        base = read_file(&prior, len, page, false)?;
+        base = read_file(&prior, len, page, false, &mut more)?;
     }
     Ok(())
 }

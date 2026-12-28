@@ -33,6 +33,7 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
     let session = snap["main_session"].as_str().unwrap_or_default();
     // Even a full page must check the join between new steps and the old tail.
     while more && chat.needs_earlier(page)
+        || page.needs_settings(rows.end())
         || page
             .checkpoint
             .is_some_and(|c| rows.end() > c || minimum.is_some_and(|(_, end)| end > c))
@@ -56,6 +57,9 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
             continue;
         }
         minimum = Some((step, end));
+        if kind == "PLANNER_RESPONSE" && page.needs_settings(end) && row["model"].is_string() {
+            page.set_settings(&row["model"], &Value::Null);
+        }
         if more && end <= page.end {
             more = chat.visit(page, session, (step, end), at as f64, kind, &row);
         }

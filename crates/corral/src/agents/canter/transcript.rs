@@ -47,7 +47,8 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
     let mut turn = Vec::new();
     let mut background = HashMap::new();
     let mut skip_to: Option<String> = None;
-    loop {
+    let mut more = true;
+    while more || page.needs_settings(rows.end()) {
         let since = if turn.is_empty()
             && !page.needs_before()
             && !background.values().any(|(end, _)| Some(*end) > page.since)
@@ -68,6 +69,15 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
         let Some(kind) = row["type"].as_str() else {
             continue;
         };
+        // Settings survive retractions and conversation rewinds.
+        if kind == "session.updated" {
+            page.settings_record(rows.end(), end);
+            if page.needs_settings(end) {
+                let settings = &row["settings"];
+                page.set_settings(&settings["model"], &settings["reasoningEffort"]);
+            }
+            continue;
+        }
         let rewind = match kind {
             "session.rewound" if row["rewindConversation"] == true => row["beforeTurnId"].as_str(),
             "turn.retracted" => row["turnId"].as_str(),
@@ -77,7 +87,7 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
         if rewind.is_some() && page.rewind(end) {
             break;
         }
-        if end > page.end {
+        if !more || end > page.end {
             continue;
         }
         if kind == "backgroundCommand.updated" {
@@ -108,9 +118,7 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
         }
         match kind {
             "turn.started" if row["turn"]["id"].is_string() => {
-                if !show_turn(page, &row["turn"], &turn, &mut background) {
-                    break;
-                }
+                more = show_turn(page, &row["turn"], &turn, &mut background);
                 turn.clear();
             }
             "turn.completed" | "item.started" | "item.completed" => turn.push((end, row)),

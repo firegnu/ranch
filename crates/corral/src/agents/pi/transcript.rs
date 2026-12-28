@@ -23,8 +23,10 @@ pub(super) fn read(file: &File, _: &Value, page: &mut Page) -> io::Result<()> {
     let mut branch = Branch::new(file, page);
     let mut chat = Conversation::new(Session);
     let mut more = true;
-    while let Some((end, row)) = branch.next(page, more && chat.needs_earlier(page), |_| None)? {
-        if more {
+    while let Some((end, row)) =
+        branch.next(page, more && chat.needs_earlier(page), "modelId", |_| None)?
+    {
+        if more && end <= page.end {
             more = chat.visit(page, end, row);
         }
     }

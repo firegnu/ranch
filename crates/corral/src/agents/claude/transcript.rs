@@ -392,7 +392,8 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
     let mut rows = Rows::new(file, page.size);
     let mut chat = Conversation::default();
     let mut parent: Option<(u64, Option<String>)> = None;
-    loop {
+    let mut more = true;
+    while more || page.needs_settings(rows.end()) {
         if let Some(since) = page.since
             && rows.end() <= since
             && parent.as_ref().is_none_or(|(prompt, _)| *prompt <= since)
@@ -428,12 +429,20 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
         let Some(at) = time(&row) else {
             continue;
         };
-        let visible = end <= page.end;
+        let visible = more && end <= page.end;
         let mut prompt = false;
         let content = match row["type"].as_str() {
             Some("assistant") => {
-                if visible && !chat.assistant(page, end, at, &row) {
-                    break;
+                let model = &row["message"]["model"];
+                if page.needs_settings(end)
+                    && row["isApiErrorMessage"] != true
+                    && model.is_string()
+                    && model != "<synthetic>"
+                {
+                    page.set_settings(model, &row["effort"]);
+                }
+                if visible {
+                    more = chat.assistant(page, end, at, &row);
                 }
                 continue;
             }
@@ -442,8 +451,8 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
                     if let Some(id) = row["logicalParentUuid"].as_str() {
                         parent = Some((0, Some(id.to_owned())));
                     }
-                    if visible && !page.push((end, 0), at, false, Item::Event("compacted", None)) {
-                        break;
+                    if visible {
+                        more = page.push((end, 0), at, false, Item::Event("compacted", None));
                     }
                     continue;
                 }
@@ -480,12 +489,8 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
         });
         let body = text(content);
         if body.is_none() && images == 0 {
-            if visible
-                && prompt
-                && content.is_array()
-                && !page.push((end, 0), at, false, Item::Other)
-            {
-                break;
+            if visible && prompt && content.is_array() {
+                more = page.push((end, 0), at, false, Item::Other);
             }
             continue;
         }
@@ -493,9 +498,7 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
         if prompt && super::interrupted(s) {
             if visible {
                 chat.closed = Some(end);
-                if !page.push((end, 0), at, false, Item::Event("interrupted", None)) {
-                    break;
-                }
+                more = page.push((end, 0), at, false, Item::Event("interrupted", None));
             }
             continue;
         }
@@ -528,18 +531,14 @@ pub(super) fn read(file: &File, snap: &Value, page: &mut Page) -> io::Result<()>
                     output: output.as_ref().map(|(_, s)| s.as_str()),
                     truncated: false,
                 };
-                if !page.push(pos, at, changed, item) {
-                    break;
-                }
+                more = page.push(pos, at, changed, item);
             }
             None if row["type"] == "system" => {}
             None => {
                 if prompt {
                     chat.closed = Some(end);
                 }
-                if !page.push(pos, at, false, Item::User(&unpaste(s), images)) {
-                    break;
-                }
+                more = page.push(pos, at, false, Item::User(&unpaste(s), images));
             }
         }
     }

@@ -69,6 +69,23 @@ fn after(lab: &Lab, p: &Value) -> Value {
 }
 
 #[test]
+fn current_model_comes_from_the_latest_turn_even_on_older_pages() {
+    let (lab, mut file) = session();
+    let first = record(1, "turn_context", json!({"model":"first","effort":"low"}));
+    writeln!(file, "{first}\n{}\n{}", user(2, "a"), user(3, "b")).unwrap();
+    let last = page(&lab, &["--limit", "1"]);
+    let next = record(
+        4,
+        "turn_context",
+        json!({"model":"second","effort":"xhigh"}),
+    );
+    writeln!(file, "{next}\n{}", user(5, "c")).unwrap();
+    let older = page(&lab, &["--before", last["before"].as_str().unwrap()]);
+    assert_eq!(older["model"], "second");
+    assert_eq!(older["effort"], "xhigh");
+}
+
+#[test]
 fn one_or_more_results_keep_the_call_id_and_split_edits_by_file() {
     let (lab, mut file) = session();
     writeln!(

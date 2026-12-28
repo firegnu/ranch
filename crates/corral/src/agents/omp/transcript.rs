@@ -12,11 +12,30 @@ pub(super) fn read(file: &File, _: &Value, page: &mut Page) -> io::Result<()> {
     let mut chat = Conversation::new(Session::default());
     let mut more = true;
     let mut pending = None;
+    let mut found_reply = false;
     loop {
         // On a split delta the checkpoint is already at the end of the
         // snapshot. Revisit its results until we reach the last item sent.
         let needed = more && (page.resuming() || pending.is_some() || chat.needs_earlier(page));
-        let entry = branch.next(page, needed, |row| row.get("activeLeafId"))?;
+        let entry = branch.next(page, needed, "model", |row| row.get("activeLeafId"))?;
+        if let Some((end, row)) = &entry {
+            let msg = &row["message"];
+            if !found_reply
+                && page.needs_settings(*end)
+                && page.settings.model.is_none()
+                && row["type"] == "message"
+                && msg["role"] == "assistant"
+            {
+                found_reply = true;
+                page.settings.fallback_model = msg["provider"]
+                    .as_str()
+                    .zip(msg["model"].as_str())
+                    .map(|(provider, model)| format!("{provider}/{model}"));
+            }
+            if !more || *end > page.end {
+                continue;
+            }
+        }
         // A streamed tool can start just before its assistant message is saved.
         // Hold that message until we've passed the adjacent start records.
         if let Some((_, row)) = &entry

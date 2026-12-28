@@ -86,6 +86,29 @@ fn after(lab: &Lab, p: &Value) -> Value {
 }
 
 #[test]
+fn current_model_changes_without_new_items() {
+    let (lab, mut f) = session();
+    let settings = |seq, model: &str| {
+        event(
+            seq,
+            "session.updated",
+            json!({"settings":{"model":model,"reasoningEffort":"high"}}),
+        )
+    };
+    append(&mut f, &[settings(1, "first")]);
+    let initial = page(&lab, &[]);
+    assert_eq!(initial["model"], "first");
+    assert_eq!(initial["effort"], "high");
+    append(&mut f, &[settings(2, "second")]);
+    let changed = after(&lab, &initial);
+    assert_eq!(changed["model"], "second");
+    assert_eq!(changed["effort"], "high");
+    assert_eq!(changed["items"], json!([]));
+    assert_eq!(changed["reset"], false);
+    assert_eq!(changed["more"], false);
+}
+
+#[test]
 fn empty_legacy_mismatched_and_new_session() {
     let (lab, _file) = session();
     assert_eq!(
