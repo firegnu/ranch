@@ -8,8 +8,9 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/5676dd5`（12-28，R83，`corral transcript` 给出六家 agent 当前在用的 `model`、`effort`；只有 corral 程序变了，技能、插件没变，pony 没重启，在跑的 agent 不用重开）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/5676dd5/bin/ranch deploy 1cb9fbd`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
-- 上一版 `1cb9fbd`（12-27，R81，派活技能要求任务书点名要测的情况最多 5 种、审查结论固定写「超出预算的验证」；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/3ab8ab1`（12-28，R84，派活技能要求派之前补查没读技能就写的任务书，项目模板改成写正文之前先加载技能；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/3ab8ab1/bin/ranch deploy 5676dd5`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `5676dd5`（12-28，R83，`corral transcript` 给出六家 agent 当前在用的 `model`、`effort`；只有 corral 程序变了，技能、插件没变，pony 没重启）。
+- 再上一版 `1cb9fbd`（12-27，R81，派活技能要求任务书点名要测的情况最多 5 种、审查结论固定写「超出预算的验证」；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
 - 再上一版 `1d07baa`（12-27，R80，`corral transcript` 能读 canter 的整段会话，给 canter 送话不再误报；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `e7d423f`（12-27，R78 + R79，`corral transcript` 能读 agy 的整段会话，给 agy 送话不再误报，Codex 改文件失败不给行数；agy 被打断后报 `idle`、`interrupted:true`；只有 corral 程序变了，pony 没重启）。
 - 再上一版 `030ee83`（12-27，R77，`corral transcript` 读 omp 新写法的改文件有文件名、行数和改动，一次改几个文件分几条；只有 corral 程序变了，pony 没重启）。
