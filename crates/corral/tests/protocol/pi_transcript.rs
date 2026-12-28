@@ -52,6 +52,64 @@ fn after(lab: &Lab, p: &Value) -> Value {
 }
 
 #[test]
+fn current_model_follows_the_selected_branch() {
+    let lab = start();
+    let mut f = file(&lab, "s");
+    for entry in [
+        row("a", "", json!({"type":"model_change","modelId":"first"})),
+        row(
+            "b",
+            "a",
+            json!({"type":"thinking_level_change","thinkingLevel":"medium"}),
+        ),
+        user("c", "b", "keep"),
+    ] {
+        writeln!(f, "{entry}").unwrap();
+    }
+    let first = page(&lab, &[]);
+    for entry in [
+        row("d", "c", json!({"type":"model_change","modelId":"second"})),
+        user("e", "d", "discard"),
+    ] {
+        writeln!(f, "{entry}").unwrap();
+    }
+    let changed = after(&lab, &first);
+    assert_eq!(changed["model"], "second");
+    assert_eq!(changed["effort"], "medium");
+    writeln!(f, "{}", user("f", "c", "new branch")).unwrap();
+    let rewound = after(&lab, &changed);
+    assert_eq!(rewound["reset"], true);
+    assert_eq!(rewound["model"], "first");
+    assert_eq!(rewound["effort"], "medium");
+}
+
+#[test]
+fn current_model_at_the_start_of_a_long_session_survives_polling_and_paging() {
+    let lab = start();
+    let mut f = file(&lab, "s");
+    let model = row("m", "", json!({"type":"model_change","modelId":"start"}));
+    let effort = row(
+        "0",
+        "m",
+        json!({"type":"thinking_level_change","thinkingLevel":"low"}),
+    );
+    writeln!(f, "{model}\n{effort}").unwrap();
+    let text = "x".repeat(4096);
+    for i in 1..=256 {
+        writeln!(f, "{}", user(&i.to_string(), &(i - 1).to_string(), &text)).unwrap();
+    }
+    let last = page(&lab, &["--limit", "1"]);
+    let poll = after(&lab, &last);
+    assert_eq!(poll["items"], json!([]));
+    let older = page(&lab, &["--before", last["before"].as_str().unwrap()]);
+    for p in [last, poll, older] {
+        assert_eq!(p["reset"], false);
+        assert_eq!(p["model"], "start");
+        assert_eq!(p["effort"], "low");
+    }
+}
+
+#[test]
 fn missing_until_first_message_and_switching_sessions() {
     let lab = start();
     assert_eq!(

@@ -4,7 +4,7 @@ corral 的基础约定（命令、参数、JSON 输出、退出码、`~/.corral`
 
 前端读这里写的字段，遇到没写的字段要忽略，遇到不认识的取值（比如 `hooks`、`status` 的新值）要能显示、不报错。
 
-## `corral transcript`（R71、R73、R74、R76、R77、R78、R80）
+## `corral transcript`（R71、R73、R74、R76、R77、R78、R80、R83）
 
 `corral status NAME`、`corral wait NAME` 的状态对象（含超时）增加 `supports`，例如 `{"transcript":true,"answer":false,"steer":true}`。`transcript` 表示这一家接了读会话，目前有 Claude Code、Codex、pi、omp、agy 和 canter。`answer` 表示这一家接了 `corral answer` 且正在运行的 pen 也支持，目前只有配新版 pen 的 canter。`capabilities.answer` 仍只说明 pen 有没有这个接口，含义和值都不变。
 
@@ -23,6 +23,7 @@ corral transcript NAME --item ID
 
 ```json
 {"ok":true,"name":"demo/main","instance":"8a99340f6a6f","session":"demo-session","reset":false,
+ "model":"claude-opus-5-6","effort":"high",
  "items":[
   {"id":"u1","kind":"user","at":1798340122.05,"text":"跑一下测试","truncated":false,"images":0},
   {"id":"t1","kind":"thinking","at":1798340125.1,"seconds":2.4},
@@ -31,6 +32,19 @@ corral transcript NAME --item ID
    "truncated":false,"status":"running","seconds":null,"added":null,"removed":null}],
  "after":"…","before":null,"more":false}
 ```
+
+**当前模型和强度（R83）**
+
+三种列表最外层都有 `model`、`effort`，`--item` 不加。两项都是记录里的原字符串，读不到的那项给 `null`，还没有会话文件时两项都为 `null`。不从标签或启动参数推断。即使 `--after` 没有新条目，或 `--before` 翻到很早的页，也给查询时的当前值。单独改设置不产生条目，不触发 `reset` 或 `more`。
+
+| 来源 | 取值和更新时间 |
+| --- | --- |
+| Claude Code | 最近一条有模型的主线 assistant 的 `message.model` 和同行顶层 `effort`。跳过 `<synthetic>` 和 `isApiErrorMessage`，同行缺强度就给 `null`。`/model` 后等下一次回复写入才变 |
+| Codex | 最近一条 `turn_context` 的 `payload.model`、`payload.effort`，到下一轮写入才变。退回后新文件里还没有时，沿旧文件保留的部分找 |
+| pi | 当前分支最近的 `model_change.modelId`、`thinking_level_change.thinkingLevel`，各自写入时更新 |
+| omp | 同 pi，模型读 `model_change.model`，保留前缀。这一支没有切换记录时，用最近一条助手回复的 `provider` 和 `model` 拼成 `provider/model` |
+| agy | 最近一条未退掉的 `PLANNER_RESPONSE` 写下的 `model`，强度在模型名里，`effort` 一直为 `null` |
+| canter | 建会话和改设置时写 `session.updated`。取文件里最后一条的 `settings.model`、`settings.reasoningEffort`，回退对话不影响 |
 
 **翻页与更新**
 
@@ -77,7 +91,7 @@ corral transcript NAME --item ID
 - canter 的插话交给模型时才显示。用户文字按片段换行连接，审查轮第一条显示审查标题。技能名没有公开记录，只给文字和图片数，两者都没有时给 `other`。模型消息和思考只读完成行，保留打断的半截回复。思考只取 `durationMs`。压缩成功才显示，后台通知不显示。
 - canter 的工具沿用第一次开始的编号，第二次开始更新参数和计时起点。只有完成行时用时未知。有开始和完成行时，命令优先取 `durationMs`，其余取完成和开始的时间差。查询和抓取网页的 `target` 分别是查询词和网址。用户的 `!` 命令给 `command`。后台更新按原编号重发，状态和用时取后台记录，结束但没有退出码时为 `unknown`。输出只含转后台时的一段，标为截短。
 - canter 改多个文件时按完成记录每个文件给一条。只有成功才给行数和改动片段。差异中间被截掉时不给行数，`changes` 的 `old` 和 `new` 都标为截短。失败也可能已经改了一部分。打断时工具自己的失败照报，另给整轮的 `interrupted`。
-- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。只需更新查询命令，已开着的 Claude Code、Codex、pi、omp、agy 和带 `transcriptPath` 的 canter 也能读，不用换 helper。
+- 对 paddock 是兼容新增。按 `supports` 判断可用功能，旧版没有这个字段就只显示终端。旧版列表没有 `model`、`effort` 时，paddock 可退回标签。更新查询命令后旧游标最多多一次 `reset:true`，已开着的 Claude Code、Codex、pi、omp、agy 和带 `transcriptPath` 的 canter 也能读，不用换 helper。
 
 ## `corral quota`（R68）
 

@@ -56,6 +56,8 @@ pub fn locate(
 pub struct Branch<'a> {
     rows: Rows<'a>,
     parent: Option<(u64, Option<String>)>,
+    found_model: bool,
+    found_effort: bool,
 }
 
 impl<'a> Branch<'a> {
@@ -63,6 +65,8 @@ impl<'a> Branch<'a> {
         Self {
             rows: Rows::new(file, page.size),
             parent: None,
+            found_model: false,
+            found_effort: false,
         }
     }
 
@@ -70,10 +74,12 @@ impl<'a> Branch<'a> {
         &mut self,
         page: &mut Page,
         more: bool,
+        model_field: &str,
         active_leaf: fn(&Value) -> Option<&Value>,
     ) -> io::Result<Option<(u64, Value)>> {
         // Even after filling the page, check links added since its cursor.
         while more
+            || (!(self.found_model && self.found_effort) && page.needs_settings(self.rows.end()))
             || page.checkpoint.is_some_and(|c| {
                 self.rows.end() > c || self.parent.as_ref().is_some_and(|(end, _)| *end > c)
             })
@@ -102,9 +108,25 @@ impl<'a> Branch<'a> {
                 continue;
             }
             self.parent = Some((end, row["parentId"].as_str().map(str::to_owned)));
-            if end <= page.end {
-                return Ok(Some((end, row)));
+            if page.needs_settings(end) {
+                let kind = row["type"].as_str();
+                if matches!(kind, Some("model_change" | "thinking_level_change")) {
+                    page.settings_record(self.rows.end(), end);
+                }
+                match kind {
+                    Some("model_change") if !self.found_model => {
+                        page.settings.model = row[model_field].as_str().map(str::to_owned);
+                        page.settings.fallback_model = None;
+                        self.found_model = true;
+                    }
+                    Some("thinking_level_change") if !self.found_effort => {
+                        page.settings.effort = row["thinkingLevel"].as_str().map(str::to_owned);
+                        self.found_effort = true;
+                    }
+                    _ => {}
+                }
             }
+            return Ok(Some((end, row)));
         }
         Ok(None)
     }

@@ -52,6 +52,22 @@ fn error(lab: &Lab, args: &[&str], code: i32, kind: &str) {
 }
 
 #[test]
+fn current_model_uses_the_last_real_claude_reply_and_only_its_effort() {
+    let (lab, mut file) = session();
+    let mut first = row("a", "", "assistant", json!("first"));
+    first["message"]["model"] = json!("first-model");
+    first["effort"] = json!("high");
+    let mut second = row("b", "a", "assistant", json!("second"));
+    second["message"]["model"] = json!("second-model");
+    let mut last = row("c", "b", "assistant", json!("placeholder"));
+    last["message"]["model"] = json!("<synthetic>");
+    writeln!(file, "{first}\n{second}\n{last}").unwrap();
+    let p = page(&lab, &["--limit", "1"]);
+    assert_eq!(p["model"], "second-model");
+    assert_eq!(p.get("effort"), Some(&Value::Null));
+}
+
+#[test]
 fn parallel_results_replace_running_tools_even_across_pages() {
     let (lab, mut file) = session();
     let mut call = row(

@@ -90,6 +90,24 @@ fn before(lab: &Lab, p: &Value) -> Value {
 }
 
 #[test]
+fn current_model_includes_effort_in_its_name() {
+    let (lab, mut f) = session();
+    let reply = |index, model: &str| {
+        step(
+            index,
+            "PLANNER_RESPONSE",
+            json!({"model":model,"content":"ok"}),
+        )
+    };
+    append(&mut f, &[reply(1, "first-low")]);
+    let first = page(&lab, &[]);
+    append(&mut f, &[reply(2, "second-high")]);
+    let changed = after(&lab, &first);
+    assert_eq!(changed["model"], "second-high");
+    assert_eq!(changed.get("effort"), Some(&Value::Null));
+}
+
+#[test]
 fn empty_missing_and_switched_sessions() {
     let lab = Lab::new();
     lab.recognized_as("agy");

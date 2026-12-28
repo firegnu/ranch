@@ -154,11 +154,19 @@ struct Point {
     len: u64,
     active: bool,
 }
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Settings {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub fallback_model: Option<String>,
+}
 #[derive(Serialize, Deserialize)]
 struct Cursor {
     point: Point,
     before: Option<Position>,
     resume: Option<(Point, Position)>,
+    #[serde(default)] // Old cursors parse, then fail the updated checksum once.
+    settings: Settings,
     check: String,
 }
 fn digest(bytes: impl AsRef<[u8]>) -> String {
@@ -180,7 +188,15 @@ impl Cursor {
             file.read_exact_at(&mut tail, start)?;
         }
         Ok(digest(
-            json!([identity, self.point, self.before, self.resume, digest(tail)]).to_string(),
+            json!([
+                identity,
+                self.point,
+                self.before,
+                self.resume,
+                self.settings,
+                digest(tail)
+            ])
+            .to_string(),
         ))
     }
 
@@ -199,6 +215,9 @@ pub(crate) struct Page<'a> {
     pub since: Option<u64>,
     pub checkpoint: Option<u64>,
     pub was_active: bool,
+    pub settings: Settings,
+    found_settings: bool,
+    pending_end: u64,
     before: Option<Position>,
     through: Option<Position>,
     item: Option<&'a str>,
@@ -229,6 +248,29 @@ impl Page<'_> {
 
     pub fn resuming(&self) -> bool {
         self.through.is_some()
+    }
+
+    /// Settings follow the live tail, even when the items are from an older page.
+    pub fn needs_settings(&self, end: u64) -> bool {
+        !self.details()
+            && !self.found_settings
+            && self
+                .checkpoint
+                .is_none_or(|c| self.file_base == 0 && end > c)
+    }
+
+    pub fn set_settings(&mut self, model: &Value, effort: &Value) {
+        self.settings.model = model.as_str().map(str::to_owned);
+        self.settings.effort = effort.as_str().map(str::to_owned);
+        self.found_settings = true;
+    }
+
+    /// While draining a split delta, a suffix of settings-only records
+    /// doesn't leave another page of items to fetch.
+    pub fn settings_record(&mut self, start: u64, end: u64) {
+        if end > self.end && end == self.pending_end {
+            self.pending_end = start;
+        }
     }
 
     /// For a nonempty delta look one item further back, just as on the
@@ -411,6 +453,9 @@ pub(crate) fn query(
             since: from.map(|p| p.len),
             checkpoint: c.map(|c| c.point.len),
             was_active: from.is_some_and(|p| p.active),
+            settings: c.map(|c| c.settings.clone()).unwrap_or_default(),
+            found_settings: false,
+            pending_end: size,
             before: c.and_then(|c| c.before),
             through: resume.map(|r| r.1),
             item,
@@ -447,17 +492,30 @@ pub(crate) fn query(
         } else {
             None
         };
+        // Cache only settings covered by the cursor's file checksum.
+        let (point, settings) = match c {
+            Some(c) if page.pending_end > point.len => (point, &c.settings),
+            _ => (Point { len: size, ..point }, &page.settings),
+        };
         let encode = |before, resume| {
             Cursor {
                 point,
                 before,
                 resume,
+                settings: settings.clone(),
                 check: String::new(),
             }
             .encode(&identity, file)
             .map_err(unreadable)
         };
         out["reset"] = json!(reset);
+        out["model"] = json!(
+            page.settings
+                .model
+                .as_ref()
+                .or(page.settings.fallback_model.as_ref())
+        );
+        out["effort"] = json!(page.settings.effort);
         out["after"] = json!(encode(None, resume)?);
         out["before"] = if page.older
             && let Some((pos, _, _)) = page.items.front()

@@ -63,6 +63,38 @@ fn before(lab: &Lab, p: &Value) -> Value {
 }
 
 #[test]
+fn current_model_keeps_the_provider_prefix() {
+    let lab = start();
+    let mut f = file(&lab, "s");
+    let reply = row(
+        "a",
+        "",
+        json!({"role":"assistant","provider":"one","model":"first",
+            "content":[{"type":"text","text":"reply"}]}),
+    );
+    writeln!(f, "{reply}").unwrap();
+    let first = page(&lab, &[]);
+    assert_eq!(first["model"], "one/first");
+    for entry in [
+        row(
+            "b",
+            "a",
+            json!({"type":"model_change","model":"two/second"}),
+        ),
+        row(
+            "c",
+            "b",
+            json!({"type":"thinking_level_change","thinkingLevel":"high"}),
+        ),
+    ] {
+        writeln!(f, "{entry}").unwrap();
+    }
+    let changed = after(&lab, &first);
+    assert_eq!(changed["model"], "two/second");
+    assert_eq!(changed["effort"], "high");
+}
+
+#[test]
 fn missing_empty_and_switched_sessions() {
     let lab = start();
     assert_eq!(
