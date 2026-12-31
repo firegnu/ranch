@@ -8,8 +8,9 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/ff8d3c5`（12-31，R86，加 `ranch swarm`：几家 agent 在留言板上轮流讨论、组长写结论，数据在 `~/.ranch/swarm/`；只有 ranch 程序变了，技能没变，pony 没重启）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/ff8d3c5/bin/ranch deploy c318711`，helper 不用动；有没解散的场时先 `ranch swarm close`，旧版没有这个命令。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
-- 上一版 `c318711`（12-29，R85，派活技能五处小改：没把握的要求写「试一次不行就记下」、同一个问题第二次停下来先问用户、按风险拆任务、比 main 上原来差的算必须改、审查结论加两行、路由拿不准时记分数；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/251a19d`（12-31，R94，`ranch swarm start` 可用 `--task` 记下任务编号，`show`、`ls` 带回 `task`，`ls` 带 `cwd`；只有 ranch 程序变了，技能没变，pony 没重启）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/251a19d/bin/ranch deploy ff8d3c5`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `ff8d3c5`（12-31，R86，加 `ranch swarm`：几家 agent 在留言板上轮流讨论、组长写结论，数据在 `~/.ranch/swarm/`；只有 ranch 程序变了，技能没变，pony 没重启）。再往前退到 `c318711` 时，有没解散的场要先 `ranch swarm close`，旧版没有这个命令。
+- 再上一版 `c318711`（12-29，R85，派活技能五处小改：没把握的要求写「试一次不行就记下」、同一个问题第二次停下来先问用户、按风险拆任务、比 main 上原来差的算必须改、审查结论加两行、路由拿不准时记分数；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
 - 再上一版 `3ab8ab1`（12-28，R84，派活技能要求派之前补查没读技能就写的任务书，项目模板改成写正文之前先加载技能；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
 - 再上一版 `5676dd5`（12-28，R83，`corral transcript` 给出六家 agent 当前在用的 `model`、`effort`；只有 corral 程序变了，技能、插件没变，pony 没重启）。
 - 再上一版 `1cb9fbd`（12-27，R81，派活技能要求任务书点名要测的情况最多 5 种、审查结论固定写「超出预算的验证」；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
