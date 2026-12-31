@@ -305,3 +305,140 @@ fn blocked_member_does_not_prevent_the_others_from_speaking() {
     conclude(&h, &m[2], DRAFT, 4);
     assert!(h.run(None, &["show"], 0)["conclusion"].is_null());
 }
+
+// Move only this fixture's awake-clock origins back, under the same write lock
+// as the postman. Wait for it to publish a tick at the new time.
+fn advance(h: &Home, s: &Value, seconds: u64) -> Value {
+    let dir =
+        h.0.path()
+            .join(".ranch/swarm")
+            .join(s["id"].as_str().unwrap());
+    let lock = fs::File::open(dir.join("write.lock")).unwrap();
+    lock.lock().unwrap();
+    let path = dir.join("state.json");
+    let mut r: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let elapsed = r["elapsed"].as_u64().unwrap() + seconds;
+    for field in ["started_tick", "review_started_tick"] {
+        if let Some(t) = r[field].as_f64() {
+            r[field] = json!(t - seconds as f64);
+        }
+    }
+    let tmp = tempfile::NamedTempFile::new_in(dir).unwrap();
+    serde_json::to_writer(tmp.as_file(), &r).unwrap();
+    tmp.persist(path).unwrap();
+    drop(lock);
+    h.until(|v| v["elapsed"].as_u64().unwrap() >= elapsed)
+}
+
+#[test]
+fn first_round_waits_eight_minutes_then_bypasses_busy_and_blocked_members() {
+    let h = Home::new();
+    let s = h.start("agy,codex,canter");
+    h.file("agy.state", "blocked");
+    h.file("canter.state", "blocked");
+    h.file("codex.state", "idle");
+    h.run(Some(&s["members"][1]), &["say", "@agy 请核对"], 0);
+    h.until(|r| r["members"][0]["state"] == "needs_you" && r["members"][2]["state"] == "needs_you");
+    assert_eq!(advance(&h, &s, 460)["phase"], "first_round");
+    h.run(Some(&s["members"][0]), &["show"], 4);
+    h.file("agy.state", "working");
+    let r = advance(&h, &s, 20);
+    assert_eq!(r["phase"], "discussing");
+    h.until(|_| !h.read("codex.sent").is_empty());
+    h.run(Some(&s["members"][0]), &["say", "迟到的第一条"], 0);
+    h.run(None, &["stop"], 0);
+}
+
+fn drafting(h: &Home) -> Value {
+    let s = h.run(
+        None,
+        &[
+            "start",
+            "题目",
+            "--with",
+            "agy,codex,canter",
+            "--turns",
+            "1",
+        ],
+        0,
+    );
+    for m in &s["members"].as_array().unwrap()[..3] {
+        h.run(Some(m), &["say", "第一轮证据"], 0);
+    }
+    h.file("leader.state", "idle");
+    h.until(|r| r["phase"] == "concluding" && !h.read("leader.sent").is_empty())
+}
+
+#[test]
+fn review_has_its_own_four_minutes_for_unsent_and_unanswered_calls() {
+    let h = Home::new();
+    let s = drafting(&h);
+    advance(&h, &s, 500);
+    h.file("agy.state", "blocked");
+    h.file("codex.state", "idle");
+    h.file("canter.state", "idle");
+    conclude(&h, &s["members"][3], DRAFT, 0);
+    h.file("leader.state", "idle");
+    h.until(|_| !h.read("canter.sent").is_empty());
+    h.run(Some(&s["members"][1]), &["say", "过目意见"], 0);
+    assert_eq!(advance(&h, &s, 220)["phase"], "reviewing");
+    let r = advance(&h, &s, 20);
+    assert_eq!(r["phase"], "revising");
+    h.until(|_| h.read("leader.sent").contains("过目意见"));
+    h.run(Some(&s["members"][2]), &["say", "迟到的过目意见"], 0);
+    h.run(None, &["stop"], 0);
+}
+
+fn retry(h: &Home, calls: usize, evidence: &str) {
+    let start = Instant::now();
+    h.file("leader.state", "idle");
+    h.until(|_| h.read("leader.sent").lines().count() == calls);
+    assert!(start.elapsed() >= Duration::from_secs(4));
+    let sent = h.read("leader.sent");
+    let prompt = sent.lines().last().unwrap();
+    assert!(
+        prompt.contains("还没收到") && prompt.contains("ranch swarm conclude"),
+        "{prompt}"
+    );
+    assert!(prompt.contains(evidence), "{prompt}");
+}
+
+fn exhaust(h: &Home, calls: usize, draft: Value) {
+    h.file("leader.state", "idle");
+    let end = h.until(|r| r["phase"] == "ended");
+    assert_eq!(h.read("leader.sent").lines().count(), calls);
+    assert_eq!(end["end_reason"], "failed");
+    assert_eq!(end["draft"], draft);
+    assert!(end["conclusion"].is_null());
+}
+
+#[test]
+fn missing_draft_fails_after_two_reminders() {
+    let h = Home::new();
+    let s = drafting(&h);
+    conclude(&h, &s["members"][3], "## 答案\n缺节", 4);
+    retry(&h, 2, "第一轮证据");
+    retry(&h, 3, "第一轮证据");
+    exhaust(&h, 3, Value::Null);
+}
+
+#[test]
+fn revision_has_two_fresh_reminders_with_the_draft_and_review_comments() {
+    let h = Home::new();
+    let s = drafting(&h);
+    for id in ["agy", "codex", "canter"] {
+        h.file(&format!("{id}.state"), "idle");
+    }
+    conclude(&h, &s["members"][3], DRAFT, 0);
+    h.until(|_| !h.read("canter.sent").is_empty());
+    for m in &s["members"].as_array().unwrap()[..3] {
+        h.run(Some(m), &["say", "过目请改第二段"], 0);
+    }
+    h.file("leader.state", "idle");
+    h.until(|_| h.read("leader.sent").lines().count() == 2);
+    for n in [3, 4] {
+        retry(&h, n, "过目请改第二段");
+        assert!(h.read("leader.sent").lines().last().unwrap().contains("甲"));
+    }
+    exhaust(&h, 4, json!(DRAFT));
+}

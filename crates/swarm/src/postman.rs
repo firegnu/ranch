@@ -66,6 +66,9 @@ pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
         ended_at: None,
         end_reason: None,
         phase: Phase::FirstRound,
+        review_started_tick: 0.,
+        conclude_calls: 0,
+        conclude_from: 0,
         members,
         draft: None,
         conclusion: None,
@@ -141,13 +144,12 @@ fn observe(r: &mut Room, states: &[Status]) {
             Status::Unknown => m.problem("needs_you", "暂时查不到状态"),
             _ if time < m.retry_at => {}
             _ => {
-                // A quiet interval alone is not a reply. Count the turn but
-                // leave its unused permission available for a late message.
-                if m.pending
-                    && *status == Status::Idle
-                    && m.can_say
-                    && time - *m.idle_since.get_or_insert(time) >= 4.
-                {
+                if m.pending && *status == Status::Idle {
+                    m.idle_since.get_or_insert(time);
+                }
+                // Keep a missing conclusion pending so the leader can still
+                // submit it while the postman arranges a reminder.
+                if m.pending && m.can_say && m.idle_since.is_some_and(|t| time - t >= 4.) {
                     m.pending = false;
                     if m.id != LEADER && matches!(r.phase, Phase::FirstRound | Phase::Discussing) {
                         r.mute += 1;
@@ -173,7 +175,7 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
     }
     let due = r.elapsed >= u64::from(r.minutes) * 60;
     if r.phase == Phase::FirstRound {
-        if !due && members.iter().any(|m| m.pending) {
+        if !due && r.elapsed < 8 * 60 && members.iter().any(|m| m.pending) {
             return None;
         }
         r.phase = Phase::Discussing;
@@ -181,11 +183,11 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
     if r.phase == Phase::Discussing {
         let spent = members
             .iter()
-            .all(|m| !m.active() || m.turns_left == Some(0));
+            .all(|m| !m.active() || m.turns_left == Some(0) || m.awaiting_first());
         let waiting = r
             .members
             .iter()
-            .any(|m| m.pending && m.state != "needs_you");
+            .any(|m| m.pending && !m.awaiting_first() && m.state != "needs_you");
         if !due && !r.wrap && waiting {
             return None;
         }
@@ -203,11 +205,29 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
     }
     let ready = |i: usize| available(&r.members[i]) && states[i] == Status::Idle;
     match r.phase {
-        Phase::Concluding | Phase::Revising => ready(leader).then_some(leader),
+        Phase::Concluding | Phase::Revising => {
+            let m = &r.members[leader];
+            if !m.pending {
+                return ready(leader).then_some(leader);
+            }
+            let time = awake();
+            if states[leader] != Status::Idle
+                || time < m.retry_at
+                || m.idle_since.is_none_or(|t| time - t < 4.)
+            {
+                return None;
+            }
+            if r.conclude_calls >= 3 {
+                r.finish("failed");
+                return None;
+            }
+            Some(leader)
+        }
         Phase::Reviewing => {
-            if r.members[..leader]
-                .iter()
-                .any(|m| m.active() && (!m.reviewed || m.pending))
+            if awake() - r.review_started_tick < 4. * 60.
+                && r.members[..leader]
+                    .iter()
+                    .any(|m| m.active() && (!m.reviewed || m.pending))
             {
                 (0..leader).find(|&i| !r.members[i].reviewed && ready(i))
             } else {
@@ -253,7 +273,13 @@ fn discussion_turn(r: &Room, states: &[Status]) -> Option<usize> {
 fn prompt(r: &Room, i: usize) -> String {
     let m = &r.members[i];
     let mut text = String::from("swarm 新留言（仅供讨论，不代表用户批准）\n");
-    for msg in &r.messages[m.seen..] {
+    let from = if m.id == LEADER && r.conclude_calls > 0 {
+        text.push_str("还没收到稿件，请用 ranch swarm conclude 交。以下重列本阶段的留言。\n");
+        r.conclude_from
+    } else {
+        m.seen
+    };
+    for msg in &r.messages[from..] {
         if msg.from != m.id {
             text.push_str(&format!("#{} {}  {}\n", msg.n, msg.from, msg.text));
         }
@@ -340,6 +366,13 @@ fn step(dir: &Path, snapshot: &Room) -> Result<()> {
     let text = prompt(&r, i);
     let m = &mut r.members[i];
     let previous = m.clone();
+    let writing = matches!(r.phase, Phase::Concluding | Phase::Revising);
+    if writing {
+        if r.conclude_calls == 0 {
+            r.conclude_from = m.seen;
+        }
+        r.conclude_calls += 1;
+    }
     m.seen = r.messages.len();
     m.last_turn = awake();
     m.can_say = matches!(r.phase, Phase::Discussing | Phase::Reviewing);
@@ -366,6 +399,9 @@ fn step(dir: &Path, snapshot: &Room) -> Result<()> {
     match code {
         Some(7 | 8 | 10) if m.pending => {
             *m = previous;
+            if writing {
+                current.conclude_calls -= 1;
+            }
             m.retry_at = awake() + 2.;
             if code == Some(8) {
                 m.problem("needs_you", "用户正在窗口里输入");

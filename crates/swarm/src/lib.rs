@@ -260,6 +260,8 @@ fn conclude(dir: &Path, r: &mut Room, i: usize, text: &str) -> Result<Value> {
     if r.phase == Phase::Concluding {
         r.draft = Some(text.into());
         r.phase = Phase::Reviewing;
+        r.review_started_tick = board::awake();
+        r.conclude_calls = 0;
     } else {
         r.conclusion = Some(text.into());
         r.finish("done");

@@ -101,6 +101,11 @@ impl Member {
         !matches!(self.state.as_str(), "failed" | "gone")
     }
 
+    pub fn awaiting_first(&self) -> bool {
+        // The opening prompt is the only call made before last_turn is set.
+        self.pending && self.last_turn == 0.
+    }
+
     pub fn problem(&mut self, state: &str, why: &str) {
         self.state = state.into();
         self.problem = Some(why.into());
@@ -140,6 +145,12 @@ pub(crate) struct Room {
     pub ended_at: Option<f64>,
     pub end_reason: Option<String>,
     pub phase: Phase,
+    #[serde(default)]
+    pub review_started_tick: f64,
+    #[serde(default)]
+    pub conclude_calls: u8,
+    #[serde(default)]
+    pub conclude_from: usize,
     pub members: Vec<Member>,
     pub draft: Option<String>,
     pub conclusion: Option<String>,
