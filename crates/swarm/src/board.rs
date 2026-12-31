@@ -135,6 +135,7 @@ pub(crate) struct Room {
     pub id: String,
     pub topic: String,
     pub cwd: String,
+    pub task: Option<String>,
     pub minutes: u32,
     pub turns: u32,
     pub opened_by: String,
@@ -195,7 +196,7 @@ impl Room {
     }
 
     pub fn public(&self, postman: &str, after: usize) -> Value {
-        json!({"ok":true,"id":self.id,"topic":self.topic,"cwd":self.cwd,
+        json!({"ok":true,"id":self.id,"topic":self.topic,"cwd":self.cwd,"task":self.task,
             "phase":self.phase,"end_reason":self.end_reason,"postman":postman,
             "opened_by":self.opened_by,"started_at":self.started_at,"ended_at":self.ended_at,
             "elapsed":self.elapsed,"minutes":self.minutes,"turns":self.turns,
@@ -205,7 +206,8 @@ impl Room {
     }
 
     pub fn summary(&self, postman: &str) -> Value {
-        json!({"id":self.id,"topic":self.topic,"phase":self.phase,"end_reason":self.end_reason,
+        json!({"id":self.id,"topic":self.topic,"cwd":self.cwd,"task":self.task,
+            "phase":self.phase,"end_reason":self.end_reason,
             "postman":postman,"started_at":self.started_at,"ended_at":self.ended_at,
             "members":self.members.iter().map(|m|&m.id).collect::<Vec<_>>(),
             "has_conclusion":self.conclusion.is_some()})
