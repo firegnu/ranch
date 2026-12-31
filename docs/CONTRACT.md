@@ -871,7 +871,7 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 
 | 命令 | 效果 |
 | --- | --- |
-| `ranch swarm start "<题目>" --with claude,codex,agy,canter` | 按名单新开各家，再开一个 Claude Code 组长。开好就返回，邮差在后台主持讨论。中途开不起来则回收这次已开的 agent 并报错 |
+| `ranch swarm start "<题目>" --with claude,codex,agy,canter [--task <编号>]` | 按名单新开各家，再开一个 Claude Code 组长。开好就返回，邮差在后台主持讨论。中途开不起来则回收这次已开的 agent 并报错 |
 | `ranch swarm watch [<场>]` | 实时看留言和状态。Ctrl-C 退出观看，讨论照常进行 |
 | `ranch swarm tell [<场>] "<话>"` | 插话写上留言板。写 `@codex` 下一个就叫它，写 `@组长 收场吧` 提前收场 |
 | `ranch swarm stop [<场>]` | 停止叫人，不写结论。正在想的那家想完这次自己停，不能再写 |
@@ -880,6 +880,8 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 | `ranch swarm ls` | 列出所有场，新的在前 |
 
 `start` 必须给 `--with`，在上面四家里选 2 到 4 家，每家一个。可用 `--file 题目.md` 代替直接写题目。`--cwd <目录>` 指定看材料的目录，默认当前目录。`--turns 4` 限制每家最多说几条，默认 4 条，含第一条，过目另算。`--minutes 20` 默认讨论 20 分钟，到点组长开始收场，再过 12 分钟无论如何结束。电脑睡着的时间不计入。
+
+可用 `--task P5-266` 记下本场讨论的任务编号（R94）。编号原样保存在本场记录里，不检查格式、不查任务文件，也不加到提示词或 agent 标签里。空白、缺值或重复指定都报用法错误，退出码 2。
 
 各家先独立说一条，之后一次叫一家。优先叫被 @ 的，否则叫最久没说话的。每三条请组长协调一次。次数用完、到时间、连续三次没人说话或组长在留言中写【收场】，就请组长写初稿。各家过目，说「同意」或指出最要紧的一处错。组长改定后结束，保留所有 agent 等用户解散。若开场者是 agent，邮差用 `corral send` 通知原实例，忙时最多等 10 分钟。
 
@@ -922,7 +924,7 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
 下面省略了部分留言。显示时间用本地时间，JSON 的 `started_at`、`ended_at`、`at` 用 Unix 秒，`elapsed` 是已经过的秒数。
 
 ```json
-{"ok":true,"id":"261231-1","topic":"右侧栏的网页该跟着谁走","cwd":"/Users/me/demo",
+{"ok":true,"id":"261231-1","topic":"右侧栏的网页该跟着谁走","cwd":"/Users/me/demo","task":"P5-266",
  "phase":"discussing","end_reason":null,"postman":"running",
  "opened_by":"用户","started_at":1798690000.0,"ended_at":null,"elapsed":372,"minutes":20,"turns":4,
  "members":[
@@ -936,6 +938,7 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
 
 | 字段 | 取值 |
 | --- | --- |
+| `cwd`、`task` | 开场时的工作目录绝对路径和任务编号。没写 `--task` 或旧场没有记录时，`task` 为 `null`。解散后 `show` 和 `ls` 仍返回这两项 |
 | `phase` | `first_round` 各说第一条、`discussing` 讨论中、`concluding` 组长写初稿、`reviewing` 各家过目、`revising` 组长改定、`ended` 结束还没解散、`closed` 已解散封存 |
 | `end_reason` | 未结束为 `null`。`done` 结论改定、`stopped` 被叫停、`timeout` 到最后期限、`failed` 无法继续（组长没了、剩下不到两家或组长重叫后仍未交稿）。有无结论以 `conclusion` 为准 |
 | `postman` | `running` 正在跑（含结束后等着通知开场者）、`lost` 邮差意外退出（不会再叫人，可以先 `stop` 再 `close`）、`exited` 正常收工 |
@@ -948,7 +951,7 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
 
 - `stop` 和 `conclude` 成功返回 `{"ok":true,"id":"261231-1"}`。`tell`、`say` 另带留言编号 `n`。
 - `close` 另带 `closed` 和 `failed` 两个 agent 名字数组。部分关闭失败时返回 `ok:false` 和错误说明，仍给出场号和两个数组，不封存，可以重试。已经退出或换了实例的跳过。
-- `ls` 返回 `{"ok":true,"swarms":[…]}`。每项有 `id`、`topic`、`phase`、`end_reason`、`postman`、`started_at`、`ended_at`、`members`（成员 id 数组，如 `["claude","codex","组长"]`）、`has_conclusion`（布尔值）。
+- `ls` 返回 `{"ok":true,"swarms":[…]}`。每项有 `id`、`topic`、`cwd`、`task`、`phase`、`end_reason`、`postman`、`started_at`、`ended_at`、`members`（成员 id 数组，如 `["claude","codex","组长"]`）、`has_conclusion`（布尔值）。
 - 失败返回 `{"ok":false,"error":"<英文码>","message":"<中文一句话>"}`。退出码 2 表示用法不对，3 表示找不到这一场或有多场需要指定，4 表示不允许（身份不符、没轮到、太长、已结束、结论缺节、讨论中解散等），1 表示其他错误。
 
 `show`、`ls` 只读 swarm 的文件，不查询 corral，不阻塞写留言。成员状态由邮差更新，可每秒轮询。以后只加字段和取值，不改已有的。对 paddock 是兼容新增，现有调用无需改动。`corral ls` 会多出 `swarm/<场>/…`，只带 `swarm=<场>` 标签，不带 `role=controller` 和 `task=`。

@@ -86,6 +86,46 @@ impl Home {
 }
 
 #[test]
+fn task_and_cwd_survive_close_and_old_rooms_have_no_task() {
+    let h = Home::new();
+    let task = " P5-266 / 看板 ";
+    let args = &["start", "题目", "--with", "claude,codex", "--task"][..];
+    let s = h.run(None, &[args, &[task]].concat(), 0);
+    let id = s["id"].as_str().unwrap();
+    let check = |expected: Value| {
+        let show = h.run(None, &["show", id], 0);
+        let ls = h.run(None, &["ls"], 0);
+        for room in [&show, &ls["swarms"][0]] {
+            assert_eq!(room.get("task"), Some(&expected));
+            assert_eq!(room["cwd"], s["cwd"]);
+        }
+    };
+    assert_eq!(s["task"], task);
+    for name in ["claude", "codex", "leader"] {
+        let start = h.read(&format!("{name}.start"));
+        assert!(!start.contains("P5-266") && !start.contains("task="));
+    }
+    check(json!(task));
+    h.run(None, &["stop"], 0);
+    h.until(|r| r["postman"] == "exited");
+    h.run(None, &["close"], 0);
+    check(json!(task));
+
+    let path = format!(".ranch/swarm/{id}/state.json");
+    let mut old: Value = serde_json::from_str(&h.read(&path)).unwrap();
+    old.as_object_mut().unwrap().remove("task");
+    h.file(&path, &old.to_string());
+    check(Value::Null);
+
+    h.run(None, &[args, &[""]].concat(), 2);
+    h.run(None, &[args, &[task, "--task", task]].concat(), 2);
+    let plain = h.start("claude,codex");
+    assert_eq!(plain.get("task"), Some(&Value::Null));
+    h.run(None, &["stop"], 0);
+    h.run(None, &["close"], 0);
+}
+
+#[test]
 fn parallel_first_round_and_close_only_our_instances() {
     let h = Home::new();
     let s = h.start("claude,codex,agy,canter");

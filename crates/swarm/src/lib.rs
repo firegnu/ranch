@@ -15,8 +15,9 @@ use std::{
 
 const USAGE: &str = "用户点名才开。agent 可以建议，不能自己决定开场。
 各家免确认、不套沙箱。只看材料、不改文件只写在说明里，程序拦不住。
-ranch swarm start <题目> --with claude,codex,agy,canter [--cwd <目录>] [--turns 4] [--minutes 20]
+ranch swarm start <题目> --with claude,codex,agy,canter [--cwd <目录>] [--task <编号>] [--turns 4] [--minutes 20]
   也可以用 --file <题目.md> 代替题目，名单选 2 到 4 家，每家一个。
+  start、show 和 ls 都返回 cwd 和 task，没写 --task 时 task 为 null。解散后仍可查。
 ranch swarm watch [<场>]
 ranch swarm show [<场>] [--after N]
 ranch swarm tell [<场>] <话>
@@ -290,6 +291,7 @@ fn close(dir: &Path, r: &mut Room) -> Result<Value> {
 struct Options {
     topic: String,
     cwd: String,
+    task: Option<String>,
     names: Vec<String>,
     turns: u32,
     minutes: u32,
@@ -298,12 +300,13 @@ struct Options {
 impl Options {
     fn parse(args: &[&str]) -> Result<Self> {
         let mut args = args.iter().copied();
-        let (mut topic, mut file, mut cwd, mut names, mut turns, mut minutes) =
-            (None, None, None, None, None, None);
+        let (mut topic, mut file, mut cwd, mut task, mut names, mut turns, mut minutes) =
+            (None, None, None, None, None, None, None);
         while let Some(arg) = args.next() {
             let slot = match arg {
                 "--file" => &mut file,
                 "--cwd" => &mut cwd,
+                "--task" => &mut task,
                 "--with" => &mut names,
                 "--turns" => &mut turns,
                 "--minutes" => &mut minutes,
@@ -341,6 +344,9 @@ impl Options {
         if topic.trim().is_empty() {
             return Err(usage("题目不能为空"));
         }
+        if task.is_some_and(|s| s.trim().is_empty()) {
+            return Err(usage("--task 不能为空"));
+        }
         let cwd = fs::canonicalize(cwd.unwrap_or("."))?;
         if !cwd.is_dir() {
             return Err(usage("--cwd 应指定目录"));
@@ -354,6 +360,7 @@ impl Options {
         Ok(Self {
             topic,
             cwd: cwd.to_string_lossy().into_owned(),
+            task: task.map(String::from),
             names,
             turns: number(turns.unwrap_or("4"))?,
             minutes: number(minutes.unwrap_or("20"))?,

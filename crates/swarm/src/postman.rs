@@ -56,6 +56,7 @@ pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
         id,
         topic: options.topic,
         cwd: options.cwd,
+        task: options.task,
         minutes: options.minutes,
         turns: options.turns,
         opened_by: who.name,
