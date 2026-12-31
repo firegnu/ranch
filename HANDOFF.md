@@ -8,8 +8,9 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/c318711`（12-29，R85，派活技能五处小改：没把握的要求写「试一次不行就记下」、同一个问题第二次停下来先问用户、按风险拆任务、比 main 上原来差的算必须改、审查结论加两行、路由拿不准时记分数；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/c318711/bin/ranch deploy 3ab8ab1`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
-- 上一版 `3ab8ab1`（12-28，R84，派活技能要求派之前补查没读技能就写的任务书，项目模板改成写正文之前先加载技能；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/ff8d3c5`（12-31，R86，加 `ranch swarm`：几家 agent 在留言板上轮流讨论、组长写结论，数据在 `~/.ranch/swarm/`；只有 ranch 程序变了，技能没变，pony 没重启）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/ff8d3c5/bin/ranch deploy c318711`，helper 不用动；有没解散的场时先 `ranch swarm close`，旧版没有这个命令。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `c318711`（12-29，R85，派活技能五处小改：没把握的要求写「试一次不行就记下」、同一个问题第二次停下来先问用户、按风险拆任务、比 main 上原来差的算必须改、审查结论加两行、路由拿不准时记分数；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
+- 再上一版 `3ab8ab1`（12-28，R84，派活技能要求派之前补查没读技能就写的任务书，项目模板改成写正文之前先加载技能；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
 - 再上一版 `5676dd5`（12-28，R83，`corral transcript` 给出六家 agent 当前在用的 `model`、`effort`；只有 corral 程序变了，技能、插件没变，pony 没重启）。
 - 再上一版 `1cb9fbd`（12-27，R81，派活技能要求任务书点名要测的情况最多 5 种、审查结论固定写「超出预算的验证」；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
 - 再上一版 `1d07baa`（12-27，R80，`corral transcript` 能读 canter 的整段会话，给 canter 送话不再误报；只有 corral 程序变了，pony 没重启）。
@@ -60,6 +61,7 @@
 
 ## 还没派的草稿
 
+- swarm 后面几张（R87–R93，都要等 R86 用过；文件在 `docs/任务/`，还没提交）：主线是 R92 分工并行干活、R93 验收和催活、R87 动手前商量方案，之后 R90、R91，游戏 R88、R89 放最后。
 - `docs/任务/R64-corral认出正在自动重试.md`：能看出 agent 正在自动重试；R63 已部署，做不做等用户定。
 - `docs/任务/R65-codex子代理发话算成主会话新输入.md`：用户切到 Codex 子代理里发话，会清掉主会话的出错原因；R63 已部署，做不做等用户定。
 - `docs/任务/R66-看标题认出codex子代理的批准框.md`：没关批准的 Codex，主会话停了、子代理的批准框还开着时，发话可能误点同意（老问题）；R63 已部署，做不做等用户定。
