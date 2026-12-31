@@ -6,6 +6,11 @@ use std::{io::Write, process::ExitCode};
 
 const USAGE: &str = "Usage:
   ranch deploy <VERSION> [--dry-run] [--yes]
+  ranch swarm start <题目> --with <名单>
+  ranch swarm watch|show|stop|close [<场>]
+  ranch swarm tell [<场>] <话>
+  ranch swarm ls
+  ranch swarm --help
   ranch dispatch route < SUMMARY
   ranch dispatch cell <NAME>
   ranch dispatch table
@@ -22,6 +27,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         ["deploy", rest @ ..] => return ExitCode::from(deploy::run(rest)),
+        ["swarm", rest @ ..] => return ExitCode::from(ranch_swarm::run(rest)),
         ["dispatch", "route"] => {
             let result = ranch_dispatch::route(&mut std::io::stdin().lock());
             (result.exit_code, result.stdout)

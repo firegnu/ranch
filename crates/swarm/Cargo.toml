@@ -1,0 +1,13 @@
+[package]
+name = "ranch-swarm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "The discussion board and postman behind ranch swarm"
+publish = false
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tempfile = "3"

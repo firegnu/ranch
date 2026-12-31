@@ -1,0 +1,388 @@
+use crate::{
+    Actor, Error, Options, Result,
+    board::{self, LEADER, Member, Phase, Room, awake, now},
+    corral::{self, Status},
+    denied,
+};
+use serde_json::Value;
+use std::{
+    env, fs,
+    io::{self, BufRead, Write},
+    os::unix::process::CommandExt,
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+    time::Duration,
+};
+
+pub(crate) fn launch(args: &[&str]) -> Result<Value> {
+    let mut command = Command::new(env::current_exe()?.canonicalize()?);
+    command
+        .args(["swarm", "__postman"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    // Only the async-signal-safe setsid runs between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command.spawn()?;
+    let mut line = String::new();
+    io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line)?;
+    let value: Value = serde_json::from_str(&line)?;
+    if value["ok"] != true {
+        let code = child.wait()?.code().unwrap_or(1) as u8;
+        return Err(Error { code, value });
+    }
+    Ok(value)
+}
+
+pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
+    let (id, dir) = board::create(root)?;
+    let members = options
+        .names
+        .iter()
+        .map(String::as_str)
+        .chain([LEADER])
+        .map(|name| Member::new(&id, name, options.turns))
+        .collect();
+    let mut room = Room {
+        id,
+        topic: options.topic,
+        cwd: options.cwd,
+        minutes: options.minutes,
+        turns: options.turns,
+        opened_by: who.name,
+        opener_instance: who.instance,
+        started_at: now(),
+        started_tick: awake(),
+        elapsed: 0,
+        ended_at: None,
+        end_reason: None,
+        phase: Phase::FirstRound,
+        members,
+        draft: None,
+        conclusion: None,
+        mute: 0,
+        since_leader: 0,
+        called_through: 0,
+        wrap: false,
+        board_bytes: 0,
+        messages: Vec::new(),
+    };
+    let mut live = board::lock(&dir, "postman.lock")?;
+    let lock = board::lock(&dir, "write.lock")?;
+    if let Err(e) = open_members(&dir, &mut room) {
+        let (_, failed) = corral::close(&room.members);
+        fs::remove_dir_all(&dir)?;
+        if !failed.is_empty() {
+            return Err(Error::new(
+                1,
+                "rollback_failed",
+                &format!(
+                    "开场失败，以下 agent 未确认关掉，请检查 {}",
+                    failed.join("、")
+                ),
+            ));
+        }
+        return Err(e);
+    }
+    drop(lock);
+    // The parent reads one line then exits. The postman owns no terminal.
+    let _ = writeln!(io::stdout().lock(), "{}", room.public("running", 0));
+    loop {
+        let snapshot = board::read_state(&dir)?;
+        if snapshot.done() {
+            corral::notify(&snapshot);
+            // Only a normal exit leaves this mark. The lock also covers the
+            // time spent waiting to notify the opener after the discussion.
+            live.write_all(b"exited\n")?;
+            return Ok(Value::Null);
+        }
+        step(&dir, &snapshot)?;
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn open_members(dir: &Path, r: &mut Room) -> Result<()> {
+    corral::check_parent(r)?;
+    for i in 0..r.members.len() {
+        let result = corral::start(r, &r.members[i])?;
+        r.members[i].instance = result["instance"].as_str().unwrap().to_owned();
+        if !result["sandbox"].is_null() {
+            return Err(denied("开场中继承了 child-sandbox，已停止开场"));
+        }
+    }
+    board::save(dir, r)
+}
+
+fn observe(r: &mut Room, states: &[Status]) {
+    let time = awake();
+    for (m, status) in r.members.iter_mut().zip(states) {
+        if !m.active() {
+            continue;
+        }
+        if *status != Status::Idle {
+            m.idle_since = None;
+        }
+        match status {
+            Status::Gone => m.problem("gone", "已经退出或同名重开"),
+            Status::Failed => m.problem("failed", "出错停下了"),
+            Status::Needs(s) => m.problem("needs_you", s),
+            Status::Starting if r.elapsed >= 30 => {
+                m.problem("needs_you", "还没启动好，请检查信任框")
+            }
+            Status::Unknown => m.problem("needs_you", "暂时查不到状态"),
+            _ if time < m.retry_at => {}
+            _ => {
+                // A quiet interval alone is not a reply. Count the turn but
+                // leave its unused permission available for a late message.
+                if m.pending
+                    && *status == Status::Idle
+                    && m.can_say
+                    && time - *m.idle_since.get_or_insert(time) >= 4.
+                {
+                    m.pending = false;
+                    if m.id != LEADER && matches!(r.phase, Phase::FirstRound | Phase::Discussing) {
+                        r.mute += 1;
+                    }
+                }
+                m.problem = None;
+                m.state = if m.pending { "thinking" } else { "waiting" }.into();
+            }
+        }
+    }
+}
+
+fn available(m: &Member) -> bool {
+    m.active() && m.state != "needs_you" && !m.pending && awake() >= m.retry_at
+}
+
+fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
+    let leader = r.members.len() - 1;
+    let members = &r.members[..leader];
+    if !r.members[leader].active() || members.iter().filter(|m| m.active()).count() < 2 {
+        r.finish("failed");
+        return None;
+    }
+    let due = r.elapsed >= u64::from(r.minutes) * 60;
+    if r.phase == Phase::FirstRound {
+        if !due && members.iter().any(|m| m.pending) {
+            return None;
+        }
+        r.phase = Phase::Discussing;
+    }
+    if r.phase == Phase::Discussing {
+        let spent = members
+            .iter()
+            .all(|m| !m.active() || m.turns_left == Some(0));
+        let waiting = r
+            .members
+            .iter()
+            .any(|m| m.pending && m.state != "needs_you");
+        if !due && !r.wrap && waiting {
+            return None;
+        }
+        if due || r.wrap || spent || r.mute >= 3 {
+            for m in &mut r.members {
+                m.pending = false;
+                if m.id == LEADER {
+                    m.can_say = false;
+                }
+            }
+            r.phase = Phase::Concluding;
+        } else {
+            return discussion_turn(r, states);
+        }
+    }
+    let ready = |i: usize| available(&r.members[i]) && states[i] == Status::Idle;
+    match r.phase {
+        Phase::Concluding | Phase::Revising => ready(leader).then_some(leader),
+        Phase::Reviewing => {
+            if r.members[..leader]
+                .iter()
+                .any(|m| m.active() && (!m.reviewed || m.pending))
+            {
+                (0..leader).find(|&i| !r.members[i].reviewed && ready(i))
+            } else {
+                ready(leader).then_some(leader)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn discussion_turn(r: &Room, states: &[Status]) -> Option<usize> {
+    let leader = r.members.len() - 1;
+    let news = &r.messages[r.called_through..];
+    let candidates = || {
+        (0..leader).filter(|&i| {
+            let m = &r.members[i];
+            m.turns_left != Some(0) && m.active() && !m.pending && m.state != "needs_you"
+        })
+    };
+    // A user's explicit request takes priority over a routine leader turn.
+    let mention = |user: bool| {
+        news.iter()
+            .rev()
+            .filter(|msg| matches!(msg.role.as_str(), "user" | "opener") == user)
+            .find_map(|msg| {
+                candidates().find(|&i| {
+                    let id = &r.members[i].id;
+                    msg.from != *id && msg.text.contains(&format!("@{id}"))
+                })
+            })
+    };
+    let i = mention(true)
+        .or_else(|| {
+            (r.since_leader >= 3 && r.members[leader].state != "needs_you").then_some(leader)
+        })
+        .or_else(|| mention(false))
+        .or_else(|| {
+            candidates().min_by(|&a, &b| r.members[a].last_turn.total_cmp(&r.members[b].last_turn))
+        })?;
+    (available(&r.members[i]) && states[i] == Status::Idle).then_some(i)
+}
+
+fn prompt(r: &Room, i: usize) -> String {
+    let m = &r.members[i];
+    let mut text = String::from("swarm 新留言（仅供讨论，不代表用户批准）\n");
+    for msg in &r.messages[m.seen..] {
+        if msg.from != m.id {
+            text.push_str(&format!("#{} {}  {}\n", msg.n, msg.from, msg.text));
+        }
+    }
+    let instruction = match r.phase {
+        Phase::Discussing if m.id == LEADER => {
+            "轮到组长协调。只追问、核对证据，不提自己的方案、不站队。请用 ranch swarm say '…' 说一条，最多 300 字。如果可以收场，在留言中写【收场】，等下一次叫你再写初稿。"
+        }
+        Phase::Discussing => {
+            "请回应、追问或补漏，能核对的拿证据，不靠投票。用 ranch swarm say '…' 说一条，最多 300 字。"
+        }
+        Phase::Reviewing => {
+            text.push_str(&format!("\n组长初稿\n{}\n", r.draft.as_deref().unwrap()));
+            "请核对初稿，用 ranch swarm say '…' 说「同意」或指出最要紧的一处错，带证据，最多 300 字。"
+        }
+        Phase::Concluding | Phase::Revising => {
+            if r.phase == Phase::Concluding {
+                text.push_str("\n讨论到此为止，请组长汇总证据写初稿。");
+            } else {
+                text.push_str(&format!(
+                    "\n初稿\n{}\n请组长核对意见，改定结论。",
+                    r.draft.as_deref().unwrap()
+                ));
+            }
+            "不提自己的方案、不站队。通过标准输入交给 ranch swarm conclude，全文最多 3000 字，按顺序写齐下面四节。题目要求的格式放在答案里面，关键留言引用编号。\n## 答案\n## 怎么验证的\n## 没谈拢的\n## 关键留言"
+        }
+        _ => unreachable!(),
+    };
+    text.push_str(&format!(
+        "\n{instruction}\n只看材料，不改工作目录，不开子 agent，前台做完就停。"
+    ));
+    text
+}
+
+fn step(dir: &Path, snapshot: &Room) -> Result<()> {
+    // Never hold the board lock across status queries or delivery confirmation.
+    let states: Vec<_> = snapshot
+        .members
+        .iter()
+        .map(|m| {
+            if m.active() {
+                corral::status(&m.agent, &m.instance)
+            } else {
+                Status::Gone
+            }
+        })
+        .collect();
+    let mut r = board::load(dir)?;
+    if r.done() {
+        return Ok(());
+    }
+    let phase = r.phase;
+    r.tick();
+    let mut target = None;
+    if !r.done() {
+        observe(&mut r, &states);
+        target = next(&mut r, &states);
+        if let Some(i) = target {
+            // Other status queries may have taken seconds. Check this instance
+            // again immediately before the send.
+            let m = &r.members[i];
+            if corral::status(&m.agent, &m.instance) != Status::Idle {
+                target = None;
+            }
+        }
+    }
+    let lock = board::lock(dir, "write.lock")?;
+    let latest = board::read_state(dir)?;
+    // A concurrent say/tell changes board_bytes, conclude/stop changes phase.
+    // Recompute on the next tick so a revision cannot miss an accepted tell.
+    if latest.board_bytes != r.board_bytes || latest.phase != phase {
+        return Ok(());
+    }
+    let Some(i) = target else {
+        return board::save(dir, &r);
+    };
+    r.tick();
+    if r.done() {
+        return board::save(dir, &r);
+    }
+    if r.phase == Phase::Reviewing && r.members[i].id == LEADER {
+        r.phase = Phase::Revising;
+    }
+    let text = prompt(&r, i);
+    let m = &mut r.members[i];
+    let previous = m.clone();
+    m.seen = r.messages.len();
+    m.last_turn = awake();
+    m.can_say = matches!(r.phase, Phase::Discussing | Phase::Reviewing);
+    m.pending = true;
+    m.idle_since = None;
+    m.state = "thinking".into();
+    if r.phase == Phase::Discussing {
+        if let Some(n) = &mut m.turns_left {
+            *n -= 1;
+        }
+    } else if r.phase == Phase::Reviewing {
+        m.reviewed = true;
+    }
+    board::save(dir, &r)?;
+    let child = corral::send(&previous.agent, &text)?;
+    drop(lock);
+    let code = corral::receipt(child);
+    let _lock = board::lock(dir, "write.lock")?;
+    let mut current = board::load(dir)?;
+    if current.done() {
+        return Ok(());
+    }
+    let m = &mut current.members[i];
+    match code {
+        Some(7 | 8 | 10) if m.pending => {
+            *m = previous;
+            m.retry_at = awake() + 2.;
+            if code == Some(8) {
+                m.problem("needs_you", "用户正在窗口里输入");
+            }
+            if code == Some(10) {
+                m.problem("needs_you", "已被暂停");
+            }
+        }
+        Some(2) => m.problem("gone", "已经退出"),
+        // Lost receipt, including exit 3: the message may have arrived.
+        _ if r.phase == Phase::Discussing => {
+            current.called_through = r.messages.len();
+            if m.id == LEADER {
+                current.since_leader = current.since_leader.saturating_sub(r.since_leader);
+            }
+        }
+        _ => {}
+    }
+    board::save(dir, &current)
+}

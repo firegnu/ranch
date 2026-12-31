@@ -418,6 +418,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "ranch-dispatch",
+ "ranch-swarm",
  "serde_json",
  "sha2",
  "shell-words",
@@ -444,6 +445,16 @@ name = "ranch-package"
 version = "0.1.0"
 dependencies = [
  "toml",
+]
+
+[[package]]
+name = "ranch-swarm"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
