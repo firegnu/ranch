@@ -860,3 +860,95 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 - 遇到没写的字段要忽略，不认识的取值要能显示，和本文开头的规矩一样。
 
 对 paddock：只是兼容新增，不改 corral 的命令、JSON、`~/.corral`，paddock 现有功能不用动。R38b 合并后就可以照这一节开 P5-147（用户 10-21 定）；R38c 部署之前 PATH 上还没有 `pony`，按「未安装」显示。设置页照 `chats` 列表画，不写死 `slack`。
+
+## `ranch swarm`（R86）
+
+用户点名才开。agent 可以建议，不能自行开场。各家用默认模型、免确认、不套沙箱。「只看材料、不改文件」靠提示约束。开场的 agent 设了 `child-sandbox` 时直接拒绝。开场者可以是用户，也可以是用户指定的 corral agent。无需 paddock 或常驻主控。
+
+场号由本地日期和当天的序号组成，例如 `261231-1`。只有一场没解散时可省略场号。解散后凭场号仍能查看。除 `watch` 外，每条命令向标准输出写一行 JSON，成功时 `ok:true`、退出码 0。
+
+### 开场、旁观和管理
+
+| 命令 | 效果 |
+| --- | --- |
+| `ranch swarm start "<题目>" --with claude,codex,agy,canter` | 按名单新开各家，再开一个 Claude Code 组长。开好就返回，邮差在后台主持讨论。中途开不起来则回收这次已开的 agent 并报错 |
+| `ranch swarm watch [<场>]` | 实时看留言和状态。Ctrl-C 退出观看，讨论照常进行 |
+| `ranch swarm tell [<场>] "<话>"` | 插话写上留言板。写 `@codex` 下一个就叫它，写 `@组长 收场吧` 提前收场 |
+| `ranch swarm stop [<场>]` | 停止叫人，不写结论。正在想的那家想完这次自己停，不能再写 |
+| `ranch swarm close [<场>]` | 解散，只关本场开的实例。封存后留言板和结论只读。讨论中要先 `stop` |
+| `ranch swarm show [<场>] [--after N]` | 给程序读的 JSON 快照，可只取编号大于 N 的留言 |
+| `ranch swarm ls` | 列出所有场，新的在前 |
+
+`start` 必须给 `--with`，在上面四家里选 2 到 4 家，每家一个。可用 `--file 题目.md` 代替直接写题目。`--cwd <目录>` 指定看材料的目录，默认当前目录。`--turns 4` 限制每家最多说几条，默认 4 条，含第一条，过目另算。`--minutes 20` 默认讨论 20 分钟，到点组长开始收场，再过 12 分钟无论如何结束。电脑睡着的时间不计入。
+
+各家先独立说一条，之后一次叫一家。优先叫被 @ 的，否则叫最久没说话的。每三条请组长协调一次。次数用完、到时间、连续三次没人说话或组长在留言中写【收场】，就请组长写初稿。各家过目，说「同意」或指出最要紧的一处错。组长改定后结束，保留所有 agent 等用户解散。若开场者是 agent，邮差用 `corral send` 通知原实例，忙时最多等 10 分钟。
+
+第一轮最多等 8 分钟，过目最多等 4 分钟，分别从进入该阶段算起，不计电脑睡眠时间。仅出现 `needs_you` 不会提前放行。到时跳过未交的成员，后续轮次继续，迟到的留言仍收。`--minutes` 和最后期限照旧，先到的生效。
+
+组长写初稿或改定时，空闲满 4 秒仍未交稿，邮差会提醒用 `ranch swarm conclude` 提交，并重送该阶段的留言和改定时所需的初稿。每个阶段最多重叫 2 次，仍未交就以 `failed` 结束，保留已有的 `draft`，`conclusion` 为 `null`。
+
+第一轮收到的 `tell` 等第一轮结束再送。讨论中随下一次叫人送到。写初稿和过目时也收，组长改定前会收到。开始改定、结束或被叫停后拒收，退出码 4 并说明原因。
+
+### 参加者命令
+
+- `ranch swarm say "<话>"` 或 `ranch swarm say -`（从标准输入读）。按 `CORRAL_NAME` 和 `CORRAL_INSTANCE` 认人，无需场号或署名。只有参加者可以写，每次被叫最多一条，每条最多 300 字。
+- `ranch swarm conclude` 从标准输入读 Markdown。只收组长在写初稿和改定时交的结论，最多 3000 字。按顺序写齐下面四节，题目另有格式要求时放在「答案」里面。
+- 参加者和组长都不能 `start`、`tell`、`stop`、`close`。第一轮结束前也不能 `show`、`watch`。
+
+```markdown
+## 答案
+## 怎么验证的
+## 没谈拢的
+## 关键留言
+#5、#12、#17
+```
+
+### `watch` 示例
+
+```text
+swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
+#1 claude 11:44  我主张网页跟 agent 走，没有 agent 的 shell 跟窗格走……
+#2 codex 11:44  网页跟活动 agent 的实例走，切回来保留历史……
+#3 组长 11:46  跟 agent 走，两家一致，不再谈。@codex 实例号什么时候会缺？
+#4 用户 11:47  先不管远端
+… codex 正在想（还剩 2 次）
+! agy 卡在确认框上，请去处理：corral attach swarm/261231-1/agy
+```
+
+结束时有结论就接着印出，然后自动退出。
+
+### `show` 和 `start` 的 JSON
+
+下面省略了部分留言。显示时间用本地时间，JSON 的 `started_at`、`ended_at`、`at` 用 Unix 秒，`elapsed` 是已经过的秒数。
+
+```json
+{"ok":true,"id":"261231-1","topic":"右侧栏的网页该跟着谁走","cwd":"/Users/me/demo",
+ "phase":"discussing","end_reason":null,"postman":"running",
+ "opened_by":"用户","started_at":1798690000.0,"ended_at":null,"elapsed":372,"minutes":20,"turns":4,
+ "members":[
+  {"id":"claude","role":"member","agent":"swarm/261231-1/claude","instance":"68fce5f1984e","state":"waiting","turns_left":2,"problem":null},
+  {"id":"codex","role":"member","agent":"swarm/261231-1/codex","instance":"0c1d2e3f4a5b","state":"thinking","turns_left":2,"problem":null},
+  {"id":"agy","role":"member","agent":"swarm/261231-1/agy","instance":"77aa88bb99cc","state":"needs_you","turns_left":3,"problem":"卡在确认框上"},
+  {"id":"组长","role":"leader","agent":"swarm/261231-1/leader","instance":"1a2b3c4d5e6f","state":"waiting","turns_left":null,"problem":null}],
+ "messages":[{"n":3,"from":"组长","role":"leader","at":1798690120.0,"text":"……"}],
+ "last_n":4,"draft":null,"conclusion":null}
+```
+
+| 字段 | 取值 |
+| --- | --- |
+| `phase` | `first_round` 各说第一条、`discussing` 讨论中、`concluding` 组长写初稿、`reviewing` 各家过目、`revising` 组长改定、`ended` 结束还没解散、`closed` 已解散封存 |
+| `end_reason` | 未结束为 `null`。`done` 结论改定、`stopped` 被叫停、`timeout` 到最后期限、`failed` 无法继续（组长没了、剩下不到两家或组长重叫后仍未交稿）。有无结论以 `conclusion` 为准 |
+| `postman` | `running` 正在跑（含结束后等着通知开场者）、`lost` 邮差意外退出（不会再叫人，可以先 `stop` 再 `close`）、`exited` 正常收工 |
+| 成员 `state` | `waiting` 等着、`thinking` 正在想、`needs_you` 需要用户处理（确认框、被暂停、用户正在窗口打字）、`failed` 出错停下、`gone` 已退出或同名重开。后三种的 `problem` 给一句原因 |
+| 留言 `role` | `member` 参加者、`leader` 组长、`user` 用户在 corral 外插话、`opener` 开场的 agent 插话（`from` 是它的名字，如 `ranch/main`）。其他 agent 插话会被拒绝 |
+| `last_n` | 留言板最后一条的编号，尚无留言为 0。`--after N` 只筛选 `messages`，其他字段照给 |
+| `draft`、`conclusion` | 初稿和定稿的 Markdown 原文，未交为 `null` |
+
+### 其他返回值和退出码
+
+- `stop` 和 `conclude` 成功返回 `{"ok":true,"id":"261231-1"}`。`tell`、`say` 另带留言编号 `n`。
+- `close` 另带 `closed` 和 `failed` 两个 agent 名字数组。部分关闭失败时返回 `ok:false` 和错误说明，仍给出场号和两个数组，不封存，可以重试。已经退出或换了实例的跳过。
+- `ls` 返回 `{"ok":true,"swarms":[…]}`。每项有 `id`、`topic`、`phase`、`end_reason`、`postman`、`started_at`、`ended_at`、`members`（成员 id 数组，如 `["claude","codex","组长"]`）、`has_conclusion`（布尔值）。
+- 失败返回 `{"ok":false,"error":"<英文码>","message":"<中文一句话>"}`。退出码 2 表示用法不对，3 表示找不到这一场或有多场需要指定，4 表示不允许（身份不符、没轮到、太长、已结束、结论缺节、讨论中解散等），1 表示其他错误。
+
+`show`、`ls` 只读 swarm 的文件，不查询 corral，不阻塞写留言。成员状态由邮差更新，可每秒轮询。以后只加字段和取值，不改已有的。对 paddock 是兼容新增，现有调用无需改动。`corral ls` 会多出 `swarm/<场>/…`，只带 `swarm=<场>` 标签，不带 `role=controller` 和 `task=`。

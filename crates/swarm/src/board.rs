@@ -1,0 +1,391 @@
+use crate::{Result, denied, missing};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    env,
+    fs::{self, File, TryLockError},
+    io::{self, Read, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+pub(crate) const LEADER: &str = "组长";
+
+pub(crate) fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+}
+
+// Both clocks exclude suspend. The wall clock is only for display.
+pub(crate) fn awake() -> f64 {
+    #[cfg(target_os = "macos")]
+    let clock = libc::CLOCK_UPTIME_RAW;
+    #[cfg(not(target_os = "macos"))]
+    let clock = libc::CLOCK_MONOTONIC;
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    assert_eq!(unsafe { libc::clock_gettime(clock, &mut t) }, 0);
+    t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
+}
+
+pub(crate) fn local(at: f64) -> libc::tm {
+    let mut time = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&(at as libc::time_t), &mut time) };
+    time
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Phase {
+    FirstRound,
+    Discussing,
+    Concluding,
+    Reviewing,
+    Revising,
+    Ended,
+    Closed,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct Member {
+    pub id: String,
+    pub agent: String,
+    pub instance: String,
+    pub state: String,
+    pub problem: Option<String>,
+    pub turns_left: Option<u32>,
+    pub seen: usize,
+    pub last_turn: f64,
+    pub pending: bool,
+    pub can_say: bool,
+    pub idle_since: Option<f64>,
+    pub retry_at: f64,
+    pub reviewed: bool,
+}
+
+impl Member {
+    pub fn new(room: &str, id: &str, turns: u32) -> Self {
+        let leader = id == LEADER;
+        let suffix = if leader { "leader" } else { id };
+        Self {
+            id: id.into(),
+            agent: format!("swarm/{room}/{suffix}"),
+            instance: String::new(),
+            state: if leader { "waiting" } else { "thinking" }.into(),
+            problem: None,
+            turns_left: (!leader).then(|| turns - 1),
+            seen: 0,
+            last_turn: 0.,
+            pending: !leader,
+            can_say: !leader,
+            idle_since: None,
+            retry_at: 0.,
+            reviewed: false,
+        }
+    }
+
+    pub fn role(&self) -> &'static str {
+        if self.id == LEADER {
+            "leader"
+        } else {
+            "member"
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        !matches!(self.state.as_str(), "failed" | "gone")
+    }
+
+    pub fn awaiting_first(&self) -> bool {
+        // The opening prompt is the only call made before last_turn is set.
+        self.pending && self.last_turn == 0.
+    }
+
+    pub fn problem(&mut self, state: &str, why: &str) {
+        self.state = state.into();
+        self.problem = Some(why.into());
+        if !self.active() {
+            self.pending = false;
+            self.can_say = false;
+        }
+    }
+
+    pub fn public(&self) -> Value {
+        json!({"id":self.id,"role":self.role(),"agent":self.agent,"instance":self.instance,
+            "state":self.state,"problem":self.problem,"turns_left":self.turns_left})
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Message {
+    pub n: usize,
+    pub from: String,
+    pub role: String,
+    pub at: f64,
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Room {
+    pub id: String,
+    pub topic: String,
+    pub cwd: String,
+    pub minutes: u32,
+    pub turns: u32,
+    pub opened_by: String,
+    pub opener_instance: Option<String>,
+    pub started_at: f64,
+    pub started_tick: f64,
+    pub elapsed: u64,
+    pub ended_at: Option<f64>,
+    pub end_reason: Option<String>,
+    pub phase: Phase,
+    #[serde(default)]
+    pub review_started_tick: f64,
+    #[serde(default)]
+    pub conclude_calls: u8,
+    #[serde(default)]
+    pub conclude_from: usize,
+    pub members: Vec<Member>,
+    pub draft: Option<String>,
+    pub conclusion: Option<String>,
+    pub mute: usize,
+    pub since_leader: usize,
+    pub called_through: usize,
+    pub wrap: bool,
+    pub board_bytes: u64,
+    #[serde(skip)]
+    pub messages: Vec<Message>,
+}
+
+impl Room {
+    pub fn done(&self) -> bool {
+        self.ended_at.is_some()
+    }
+
+    pub fn finish(&mut self, why: &str) {
+        self.end_reason = Some(why.into());
+        self.ended_at = Some(now());
+        self.phase = Phase::Ended;
+        for m in &mut self.members {
+            m.pending = false;
+            m.can_say = false;
+            if m.state == "thinking" {
+                m.state = "waiting".into();
+            }
+        }
+    }
+
+    pub fn tick(&mut self) {
+        self.elapsed = (awake() - self.started_tick) as u64;
+        if self.elapsed >= u64::from(self.minutes) * 60 + 720 {
+            self.finish("timeout");
+        }
+    }
+
+    pub fn participant(&self, who: &Actor) -> Option<usize> {
+        self.members
+            .iter()
+            .position(|m| who.matches(&m.agent, &m.instance))
+    }
+
+    pub fn public(&self, postman: &str, after: usize) -> Value {
+        json!({"ok":true,"id":self.id,"topic":self.topic,"cwd":self.cwd,
+            "phase":self.phase,"end_reason":self.end_reason,"postman":postman,
+            "opened_by":self.opened_by,"started_at":self.started_at,"ended_at":self.ended_at,
+            "elapsed":self.elapsed,"minutes":self.minutes,"turns":self.turns,
+            "members":self.members.iter().map(Member::public).collect::<Vec<_>>(),
+            "messages":self.messages.get(after..).unwrap_or_default(),"last_n":self.messages.len(),
+            "draft":self.draft,"conclusion":self.conclusion})
+    }
+
+    pub fn summary(&self, postman: &str) -> Value {
+        json!({"id":self.id,"topic":self.topic,"phase":self.phase,"end_reason":self.end_reason,
+            "postman":postman,"started_at":self.started_at,"ended_at":self.ended_at,
+            "members":self.members.iter().map(|m|&m.id).collect::<Vec<_>>(),
+            "has_conclusion":self.conclusion.is_some()})
+    }
+}
+
+pub(crate) struct Actor {
+    pub name: String,
+    pub instance: Option<String>,
+}
+
+impl Actor {
+    pub fn current() -> Result<Self> {
+        match (env::var("CORRAL_NAME"), env::var("CORRAL_INSTANCE")) {
+            (Err(env::VarError::NotPresent), Err(env::VarError::NotPresent)) => Ok(Self {
+                name: "用户".into(),
+                instance: None,
+            }),
+            (Ok(name), Ok(instance)) if !name.is_empty() && !instance.is_empty() => Ok(Self {
+                name,
+                instance: Some(instance),
+            }),
+            _ => Err(denied("corral 身份不完整")),
+        }
+    }
+
+    pub fn matches(&self, name: &str, instance: &str) -> bool {
+        self.name == name && self.instance.as_deref() == Some(instance)
+    }
+
+    pub fn room(&self) -> Option<&str> {
+        self.name
+            .strip_prefix("swarm/")?
+            .split_once('/')
+            .map(|(id, _)| id)
+            .filter(|id| valid(id))
+    }
+
+    pub fn check(&self, root: &Path, read: bool) -> Result<()> {
+        if let Some(id) = self.room() {
+            let dir = root.join(id);
+            if dir.is_dir() {
+                // During startup a participant may run before the roster is published.
+                let room = read_state(&dir).map_err(|_| denied("本场尚未开好"))?;
+                if room.participant(self).is_some() {
+                    if !read {
+                        return Err(denied("参加者不能开场、插话、叫停或解散"));
+                    }
+                    if room.phase == Phase::FirstRound {
+                        return Err(denied("第一轮还没说完，暂时不能看留言板"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid(id: &str) -> bool {
+    id.split_once('-').is_some_and(|(day, n)| {
+        day.len() == 6
+            && day.bytes().all(|b| b.is_ascii_digit())
+            && !n.is_empty()
+            && n.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+pub(crate) fn create(root: &Path) -> Result<(String, PathBuf)> {
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(root)?;
+    let day = local(now());
+    for number in 1u64.. {
+        let id = format!(
+            "{:02}{:02}{:02}-{number}",
+            day.tm_year % 100,
+            day.tm_mon + 1,
+            day.tm_mday
+        );
+        let dir = root.join(&id);
+        match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok((id, dir)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    unreachable!()
+}
+
+pub(crate) fn lock(dir: &Path, name: &str) -> Result<File> {
+    let f = File::options()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(dir.join(name))?;
+    f.lock()?;
+    Ok(f)
+}
+
+pub(crate) fn postman(dir: &Path) -> Result<&'static str> {
+    let file = File::open(dir.join("postman.lock"))?;
+    match file.try_lock_shared() {
+        Ok(()) if file.metadata()?.len() > 0 => Ok("exited"),
+        Ok(()) => Ok("lost"),
+        Err(TryLockError::WouldBlock) => Ok("running"),
+        Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+pub(crate) fn read_state(dir: &Path) -> Result<Room> {
+    let bytes = fs::read(dir.join("state.json"))?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub(crate) fn list(root: &Path) -> Result<Vec<Room>> {
+    let mut rooms = Vec::new();
+    if root.exists() {
+        for entry in fs::read_dir(root)? {
+            let dir = entry?.path();
+            if dir.file_name().and_then(|n| n.to_str()).is_some_and(valid)
+                && dir.join("state.json").is_file()
+            {
+                rooms.push(read_state(&dir)?);
+            }
+        }
+    }
+    rooms.sort_by(|a, b| b.started_at.total_cmp(&a.started_at));
+    Ok(rooms)
+}
+
+pub(crate) fn resolve(root: &Path, id: Option<&str>) -> Result<PathBuf> {
+    if let Some(id) = id {
+        if valid(id) && root.join(id).join("state.json").is_file() {
+            return Ok(root.join(id));
+        }
+        return Err(missing("找不到这一场"));
+    }
+    let mut open = list(root)?.into_iter().filter(|r| r.phase != Phase::Closed);
+    let r = open
+        .next()
+        .ok_or_else(|| missing("没有未解散的场，请指定场号"))?;
+    if open.next().is_some() {
+        return Err(missing("有好几场没解散，请指定场号"));
+    }
+    Ok(root.join(r.id))
+}
+
+pub(crate) fn load(dir: &Path) -> Result<Room> {
+    let mut r = read_state(dir)?;
+    if r.board_bytes != 0 {
+        let board = File::open(dir.join("board.jsonl"))?.take(r.board_bytes);
+        r.messages = serde_json::Deserializer::from_reader(io::BufReader::new(board))
+            .into_iter()
+            .collect::<serde_json::Result<_>>()?;
+    }
+    Ok(r)
+}
+
+pub(crate) fn save(dir: &Path, r: &Room) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(&serde_json::to_vec(r)?)?;
+    tmp.persist(dir.join("state.json")).map_err(|e| e.error)?;
+    Ok(())
+}
+
+pub(crate) fn append(dir: &Path, r: &mut Room, message: Message) -> Result<Value> {
+    let mut line = serde_json::to_vec(&message)?;
+    line.push(b'\n');
+    let mut board = File::options()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .open(dir.join("board.jsonl"))?;
+    // Discard only a tail never committed by an interrupted writer.
+    if board.metadata()?.len() != r.board_bytes {
+        board.set_len(r.board_bytes)?;
+    }
+    board.write_all(&line)?;
+    r.board_bytes += line.len() as u64;
+    save(dir, r)?;
+    Ok(json!({"ok":true,"id":r.id,"n":message.n}))
+}

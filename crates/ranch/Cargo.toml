@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 ranch-dispatch = { path = "../dispatch" }
+ranch-swarm = { path = "../swarm" }
 serde_json = "1"
 sha2 = "0.10"
 libc = "0.2"
