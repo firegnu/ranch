@@ -131,6 +131,45 @@ pub(crate) struct Message {
 }
 
 #[derive(Serialize, Deserialize)]
+pub(crate) struct Round {
+    #[serde(rename = "round", default = "one")]
+    pub number: usize,
+    pub question: Option<String>,
+    #[serde(default = "one")]
+    pub first_n: usize,
+    pub started_at: f64,
+    pub ended_at: Option<f64>,
+    pub end_reason: Option<String>,
+    pub conclusion: Option<String>,
+}
+
+fn one() -> usize {
+    1
+}
+
+impl Round {
+    pub fn new(number: usize, question: Option<String>, first_n: usize) -> Self {
+        Self {
+            number,
+            question,
+            first_n,
+            started_at: now(),
+            ended_at: None,
+            end_reason: None,
+            conclusion: None,
+        }
+    }
+
+    pub fn lock_name(&self) -> String {
+        if self.number == 1 {
+            "postman.lock".into()
+        } else {
+            format!("postman-{}.lock", self.number)
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Room {
     pub id: String,
     pub topic: String,
@@ -140,11 +179,14 @@ pub(crate) struct Room {
     pub turns: u32,
     pub opened_by: String,
     pub opener_instance: Option<String>,
-    pub started_at: f64,
+    // Keep the original fields in place. A pre-R91 postman still sees
+    // ended_at even if a follow-up starts before it reads the final state.
+    #[serde(flatten)]
+    pub first: Round,
+    #[serde(default)]
+    pub followups: Vec<Round>,
     pub started_tick: f64,
     pub elapsed: u64,
-    pub ended_at: Option<f64>,
-    pub end_reason: Option<String>,
     pub phase: Phase,
     #[serde(default)]
     pub review_started_tick: f64,
@@ -154,7 +196,6 @@ pub(crate) struct Room {
     pub conclude_from: usize,
     pub members: Vec<Member>,
     pub draft: Option<String>,
-    pub conclusion: Option<String>,
     pub mute: usize,
     pub since_leader: usize,
     pub called_through: usize,
@@ -165,13 +206,38 @@ pub(crate) struct Room {
 }
 
 impl Room {
+    pub fn current(&self) -> &Round {
+        self.followups.last().unwrap_or(&self.first)
+    }
+
+    pub fn current_mut(&mut self) -> &mut Round {
+        self.followups.last_mut().unwrap_or(&mut self.first)
+    }
+
+    pub fn conclusion(&self) -> Option<&str> {
+        self.followups
+            .iter()
+            .rev()
+            .chain([&self.first])
+            .find_map(|round| round.conclusion.as_deref())
+    }
+
+    fn end_reason(&self) -> Option<&str> {
+        if self.done() && !self.followups.is_empty() {
+            Some("done")
+        } else {
+            self.current().end_reason.as_deref()
+        }
+    }
+
     pub fn done(&self) -> bool {
-        self.ended_at.is_some()
+        self.current().ended_at.is_some()
     }
 
     pub fn finish(&mut self, why: &str) {
-        self.end_reason = Some(why.into());
-        self.ended_at = Some(now());
+        let round = self.current_mut();
+        round.end_reason = Some(why.into());
+        round.ended_at = Some(now());
         self.phase = Phase::Ended;
         for m in &mut self.members {
             m.pending = false;
@@ -196,21 +262,28 @@ impl Room {
     }
 
     pub fn public(&self, postman: &str, after: usize) -> Value {
+        let current = self.current();
+        let rounds: Vec<_> = std::iter::once(&self.first)
+            .chain(&self.followups)
+            .collect();
         json!({"ok":true,"id":self.id,"topic":self.topic,"cwd":self.cwd,"task":self.task,
-            "phase":self.phase,"end_reason":self.end_reason,"postman":postman,
-            "opened_by":self.opened_by,"started_at":self.started_at,"ended_at":self.ended_at,
+            "phase":self.phase,"end_reason":self.end_reason(),"postman":postman,
+            "opened_by":self.opened_by,"started_at":self.first.started_at,"ended_at":current.ended_at,
+            "round":current.number,"round_started_at":current.started_at,"rounds":rounds,
             "elapsed":self.elapsed,"minutes":self.minutes,"turns":self.turns,
             "members":self.members.iter().map(Member::public).collect::<Vec<_>>(),
             "messages":self.messages.get(after..).unwrap_or_default(),"last_n":self.messages.len(),
-            "draft":self.draft,"conclusion":self.conclusion})
+            "draft":self.draft,"conclusion":self.conclusion()})
     }
 
     pub fn summary(&self, postman: &str) -> Value {
+        let current = self.current();
         json!({"id":self.id,"topic":self.topic,"cwd":self.cwd,"task":self.task,
-            "phase":self.phase,"end_reason":self.end_reason,
-            "postman":postman,"started_at":self.started_at,"ended_at":self.ended_at,
+            "phase":self.phase,"end_reason":self.end_reason(),
+            "postman":postman,"started_at":self.first.started_at,"ended_at":current.ended_at,
+            "round":current.number,"round_started_at":current.started_at,
             "members":self.members.iter().map(|m|&m.id).collect::<Vec<_>>(),
-            "has_conclusion":self.conclusion.is_some()})
+            "has_conclusion":self.conclusion().is_some()})
     }
 }
 
@@ -238,6 +311,16 @@ impl Actor {
         self.name == name && self.instance.as_deref() == Some(instance)
     }
 
+    pub fn role(&self, r: &Room) -> Option<&'static str> {
+        if self.instance.is_none() {
+            Some("user")
+        } else if self.name == r.opened_by && self.instance == r.opener_instance {
+            Some("opener")
+        } else {
+            None
+        }
+    }
+
     pub fn room(&self) -> Option<&str> {
         self.name
             .strip_prefix("swarm/")?
@@ -254,7 +337,7 @@ impl Actor {
                 let room = read_state(&dir).map_err(|_| denied("本场尚未开好"))?;
                 if room.participant(self).is_some() {
                     if !read {
-                        return Err(denied("参加者不能开场、插话、叫停或解散"));
+                        return Err(denied("参加者不能开场、插话、追问、叫停或解散"));
                     }
                     if room.phase == Phase::FirstRound {
                         return Err(denied("第一轮还没说完，暂时不能看留言板"));
@@ -308,8 +391,8 @@ pub(crate) fn lock(dir: &Path, name: &str) -> Result<File> {
     Ok(f)
 }
 
-pub(crate) fn postman(dir: &Path) -> Result<&'static str> {
-    let file = File::open(dir.join("postman.lock"))?;
+pub(crate) fn postman(dir: &Path, r: &Room) -> Result<&'static str> {
+    let file = File::open(dir.join(r.current().lock_name()))?;
     match file.try_lock_shared() {
         Ok(()) if file.metadata()?.len() > 0 => Ok("exited"),
         Ok(()) => Ok("lost"),
@@ -335,7 +418,7 @@ pub(crate) fn list(root: &Path) -> Result<Vec<Room>> {
             }
         }
     }
-    rooms.sort_by(|a, b| b.started_at.total_cmp(&a.started_at));
+    rooms.sort_by(|a, b| b.first.started_at.total_cmp(&a.first.started_at));
     Ok(rooms)
 }
 
@@ -389,5 +472,6 @@ pub(crate) fn append(dir: &Path, r: &mut Room, message: Message) -> Result<Value
     board.write_all(&line)?;
     r.board_bytes += line.len() as u64;
     save(dir, r)?;
-    Ok(json!({"ok":true,"id":r.id,"n":message.n}))
+    r.messages.push(message);
+    Ok(json!({"ok":true,"id":r.id,"n":r.messages.len()}))
 }

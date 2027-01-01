@@ -159,31 +159,35 @@ pub(crate) enum Status {
 }
 
 pub(crate) fn status(name: &str, instance: &str) -> Status {
-    let data = match query(name) {
-        Ok(Some(v)) if v["instance"] == instance => v,
-        Ok(_) => return Status::Gone,
-        Err(_) => return Status::Unknown,
+    checked_status(name, instance).unwrap_or(Status::Unknown)
+}
+
+pub(crate) fn checked_status(name: &str, instance: &str) -> Result<Status> {
+    let Some(data) = query(name)?.filter(|v| v["instance"] == instance) else {
+        return Ok(Status::Gone);
     };
+    if data["state"] == "exiting" {
+        return Ok(Status::Gone);
+    }
     if !data["failure"].is_null() {
-        return Status::Failed;
+        return Ok(Status::Failed);
     }
     if data["paused"] == true {
-        return Status::Needs("已被暂停");
+        return Ok(Status::Needs("已被暂停"));
     }
     if data["last_human_input"]
         .as_f64()
         .is_some_and(|t| now() - t < 30.)
     {
-        return Status::Needs("用户刚在窗口里输入过");
+        return Ok(Status::Needs("用户刚在窗口里输入过"));
     }
-    match data["state"].as_str() {
+    Ok(match data["state"].as_str() {
         Some("idle") => Status::Idle,
         Some("starting") => Status::Starting,
         Some("working") => Status::Busy,
         Some("blocked") => Status::Needs("卡在确认框上"),
-        Some("exiting") => Status::Gone,
         _ => Status::Unknown,
-    }
+    })
 }
 
 pub(crate) fn send(name: &str, text: &str) -> io::Result<Child> {
@@ -205,13 +209,13 @@ pub(crate) fn receipt(mut child: Child) -> Option<i32> {
     None
 }
 
-pub(crate) fn notify(r: &Room) {
+pub(crate) fn notify(r: &Room, round: usize) {
     let Some(instance) = &r.opener_instance else {
         return;
     };
     let until = awake() + 600.;
     let text = format!(
-        "swarm {} 已结束，请用 ranch swarm show {} 查看结果。",
+        "swarm {} 第 {round} 轮已结束，请用 ranch swarm show {} 查看结果。",
         r.id, r.id
     );
     while awake() < until {

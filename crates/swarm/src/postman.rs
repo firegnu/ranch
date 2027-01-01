@@ -1,6 +1,6 @@
 use crate::{
     Actor, Error, Options, Result,
-    board::{self, LEADER, Member, Phase, Room, awake, now},
+    board::{self, LEADER, Member, Phase, Room, Round, awake},
     corral::{self, Status},
     denied,
 };
@@ -15,10 +15,10 @@ use std::{
     time::Duration,
 };
 
-pub(crate) fn launch(args: &[&str]) -> Result<Value> {
+pub(crate) fn launch(command_name: &str, args: &[&str]) -> Result<Value> {
     let mut command = Command::new(env::current_exe()?.canonicalize()?);
     command
-        .args(["swarm", "__postman"])
+        .args(["swarm", command_name])
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -61,18 +61,16 @@ pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
         turns: options.turns,
         opened_by: who.name,
         opener_instance: who.instance,
-        started_at: now(),
+        first: Round::new(1, None, 1),
+        followups: Vec::new(),
         started_tick: awake(),
         elapsed: 0,
-        ended_at: None,
-        end_reason: None,
         phase: Phase::FirstRound,
         review_started_tick: 0.,
         conclude_calls: 0,
         conclude_from: 0,
         members,
         draft: None,
-        conclusion: None,
         mute: 0,
         since_leader: 0,
         called_through: 0,
@@ -80,7 +78,7 @@ pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
         board_bytes: 0,
         messages: Vec::new(),
     };
-    let mut live = board::lock(&dir, "postman.lock")?;
+    let live = board::lock(&dir, &room.current().lock_name())?;
     let lock = board::lock(&dir, "write.lock")?;
     if let Err(e) = open_members(&dir, &mut room) {
         let (_, failed) = corral::close(&room.members);
@@ -98,18 +96,104 @@ pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
         return Err(e);
     }
     drop(lock);
+    run(&dir, room, live)
+}
+
+pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
+    let previous = board::read_state(dir)?;
+    let role = who
+        .role(&previous)
+        .ok_or_else(|| denied("只有用户和开场的 agent 可以追问"))?;
+    if previous.phase == Phase::Closed {
+        return Err(denied("本场已解散，只能查看"));
+    }
+    if !previous.done() {
+        return Err(denied("本场还在讨论，请等结束后再追问"));
+    }
+    if previous.conclusion().is_none() {
+        return Err(denied("本场没有结论，不能追问"));
+    }
+
+    // Query even members marked gone or failed at the end of the last round.
+    let states = previous
+        .members
+        .iter()
+        .map(|m| corral::checked_status(&m.agent, &m.instance))
+        .collect::<Result<Vec<_>>>()?;
+    let lock = board::lock(dir, "write.lock")?;
+    let mut room = board::load(dir)?;
+    if room.phase == Phase::Closed {
+        return Err(denied("本场已解散，只能查看"));
+    }
+    if previous.current().number != room.current().number {
+        return Err(denied("已经有人追问了"));
+    }
+    drop(previous);
+
+    room.turns = 2;
+    room.minutes = 10;
+    room.elapsed = 0;
+    room.phase = Phase::Discussing;
+    room.draft = None;
+    room.review_started_tick = 0.;
+    room.conclude_calls = 0;
+    room.conclude_from = 0;
+    room.mute = 0;
+    room.since_leader = 0;
+    room.called_through = room.messages.len();
+    room.wrap = false;
+    for m in &mut room.members {
+        m.state = "waiting".into();
+        m.problem = None;
+        m.turns_left = (m.id != LEADER).then_some(room.turns);
+        m.seen = room.messages.len();
+        m.last_turn = 0.;
+        m.pending = false;
+        m.can_say = false;
+        m.idle_since = None;
+        m.retry_at = 0.;
+        m.reviewed = false;
+    }
+    observe(&mut room, &states);
+    if !can_continue(&room) {
+        let missing = room
+            .members
+            .iter()
+            .filter(|m| !m.active())
+            .map(|m| format!("{}{}", m.id, m.problem.as_deref().unwrap()))
+            .collect::<Vec<_>>()
+            .join("、");
+        return Err(denied(&format!(
+            "{missing}，追问需要原组长和至少两家参加者"
+        )));
+    }
+    room.followups.push(Round::new(
+        room.current().number + 1,
+        Some(question.into()),
+        room.messages.len() + 1,
+    ));
+    room.started_tick = awake();
+    let live = board::lock(dir, &room.current().lock_name())?;
+    crate::post(dir, &mut room, who.name, role, question)?;
+    drop(lock);
+    run(dir, room, live)
+}
+
+fn run(dir: &Path, room: Room, mut live: fs::File) -> Result<Value> {
     // The parent reads one line then exits. The postman owns no terminal.
     let _ = writeln!(io::stdout().lock(), "{}", room.public("running", 0));
+    let round = room.current().number;
+    drop(room);
     loop {
-        let snapshot = board::read_state(&dir)?;
-        if snapshot.done() {
-            corral::notify(&snapshot);
+        let snapshot = board::read_state(dir)?;
+        if snapshot.done() || snapshot.current().number != round {
+            corral::notify(&snapshot, round);
             // Only a normal exit leaves this mark. The lock also covers the
             // time spent waiting to notify the opener after the discussion.
             live.write_all(b"exited\n")?;
             return Ok(Value::Null);
         }
-        step(&dir, &snapshot)?;
+        step(dir, &snapshot)?;
         thread::sleep(Duration::from_millis(500));
     }
 }
@@ -167,10 +251,15 @@ fn available(m: &Member) -> bool {
     m.active() && m.state != "needs_you" && !m.pending && awake() >= m.retry_at
 }
 
+fn can_continue(r: &Room) -> bool {
+    let (leader, members) = r.members.split_last().unwrap();
+    leader.active() && members.iter().filter(|m| m.active()).count() >= 2
+}
+
 fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
     let leader = r.members.len() - 1;
     let members = &r.members[..leader];
-    if !r.members[leader].active() || members.iter().filter(|m| m.active()).count() < 2 {
+    if !can_continue(r) {
         r.finish("failed");
         return None;
     }
@@ -280,8 +369,15 @@ fn prompt(r: &Room, i: usize) -> String {
     } else {
         m.seen
     };
+    let round = r.current();
+    if round.number > 1 && from < round.first_n {
+        text.push_str(&format!(
+            "上一份结论\n{}\n本轮追问及留言\n",
+            r.conclusion().unwrap()
+        ));
+    }
     for msg in &r.messages[from..] {
-        if msg.from != m.id {
+        if msg.from != m.id || (round.number > 1 && msg.n == round.first_n) {
             text.push_str(&format!("#{} {}  {}\n", msg.n, msg.from, msg.text));
         }
     }
@@ -297,6 +393,9 @@ fn prompt(r: &Room, i: usize) -> String {
             "请核对初稿，用 ranch swarm say '…' 说「同意」或指出最要紧的一处错，带证据，最多 300 字。"
         }
         Phase::Concluding | Phase::Revising => {
+            if round.number > 1 {
+                text.push_str("\n请写一份不看上一份也能读懂的完整结论。「答案」开头写清这次问了什么、和上一份比改了什么，没改就写没改。");
+            }
             if r.phase == Phase::Concluding {
                 text.push_str("\n讨论到此为止，请组长汇总证据写初稿。");
             } else {
@@ -329,7 +428,7 @@ fn step(dir: &Path, snapshot: &Room) -> Result<()> {
         })
         .collect();
     let mut r = board::load(dir)?;
-    if r.done() {
+    if r.done() || r.current().number != snapshot.current().number {
         return Ok(());
     }
     let phase = r.phase;
@@ -393,7 +492,7 @@ fn step(dir: &Path, snapshot: &Room) -> Result<()> {
     let code = corral::receipt(child);
     let _lock = board::lock(dir, "write.lock")?;
     let mut current = board::load(dir)?;
-    if current.done() {
+    if current.done() || current.current().number != r.current().number {
         return Ok(());
     }
     let m = &mut current.members[i];
