@@ -1,31 +1,44 @@
-# 任务：swarm 开场名单：种类、模型、强度、几个，都由用户定
+# 任务：swarm 开场名单能定种类、模型、强度、几个，pi 和 omp 能参加（R95）
 
-2027-01-01，ranch/main 记，paddock/main 转来。原来只做数量，当天用户又提了模型、强度和 pi、omp，合成一份名单。草稿，未派；排在 R91 之后，什么时候派由用户定。
+2027-01-01，ranch/main 交给 ranch/dev-r95（Codex，碰要害：gpt-6.3-astra / xhigh）；交叉审查交 Claude Code（opus[1m] / xhigh）。用户当天同意开工。
+路由：碰要害 / 交叉审查要 / 影响面：碰要害（路由：常规（置信 0.46）、要、碰要害）
+类型：功能变更
+依据：本轮做开场名单和两个列种类、列模型的只读命令，接进 pi、omp，顺带修追问的两处小毛病；没有界面，不分组。
+提示：围绕已确认的使用目标完成变更，优先沿用现有机制。
+你是被委派的 agent：照本文件做，不要再开别的 agent。
 依赖：R91
 优先：高
 
-## 用户原话（2027-01-01，在 paddock 那边）
+## 来历
+
+现在一场 2 到 4 家、每家一个，都用各家默认的模型。用户原话（2027-01-01，在 paddock 那边）：
 
 - 「现在每场的agent每种只能有一个。你觉的合适吗？还是说每种agent的数量是可以定义的？」
 - 「现在能选数量，但是model和effort呢？」
-- 「agent的数量以及agent的种类以及第二条的model和effort，主控是否可以先决定，然后有一个默认的（主控经过思考后的结果）」
 - 「omp，pi现在是否可以派进去？」
+- 看过下面的格式和两处小毛病以后：「都同意，转给 ranch」
 
-## 要的结果（用户看过）
+界面由 paddock 在 P5-275 里做。
 
-1. 名单里一行一种配置：种类、模型、强度、几个。同一种能有几行，例如两个 Opus high 加一个 Sonnet。
-2. 模型、强度不写就是那一家的默认；什么都不写时和现在完全一样。
-3. 组长能选模型和强度，种类先固定 Claude Code。
-4. pi、omp 能参加。各真开一场，确认能留言、能被叫、能收场。
-5. 能参加的有哪几家由公开命令给出，paddock 不写死。
-6. `show` 里看得到每个成员用的模型和强度。
-7. 参加的一共 2 到 10 个，组长另算。上限只写在一处，名单格式不限死人数。
+## 先读
 
-## 格式
+- `docs/CONTRACT.md` 的「`ranch swarm`（R86）」一节、`docs/DESIGN.md` §11。
+- `crates/swarm/src/` 四个文件，测试在 `crates/swarm/tests/`。
 
-**短写法**（用户已定）：`--with claude:2,codex`。不写数量就是 1；同一个名字写两遍照旧报错；都用各家默认的模型和强度。
+## 在哪里干活
 
-**完整写法**（主控提议，等用户定）：`--roster <文件>`，`-` 是从标准输入读，和 `--with` 二选一。
+- worktree：`/Users/firegnu/Developer/personal_projs/ranch-worktrees/r95`，分支 `r95`（已从 main 建好）。只动 `crates/swarm/`、`crates/ranch/src/main.rs` 的用法说明、`docs/CONTRACT.md`、`docs/DESIGN.md`，以及本文件末尾的完成记录。
+- 编译目录：`CARGO_TARGET_DIR=$HOME/Developer/personal_projs/ranch-worktrees/.target/r95`。
+
+## 命令和输出
+
+### 名单
+
+种类：`claude`、`codex`、`agy`、`canter`、`pi`、`omp`。参加的一共 2 到 10 个，组长另算。
+
+短写法：`--with claude:2,codex`。不写数量就是 1；同一个名字写两遍照旧报错；都用默认的模型和强度。
+
+完整写法：`--roster <文件>`，`-` 是从标准输入读，和 `--with` 二选一，必须有一个。
 
 ```json
 {"members":[
@@ -35,64 +48,82 @@
  "leader":{"model":"opus[1m]","effort":"high"}}
 ```
 
-- `model`、`effort` 不写就不给那一家带参数；`count` 不写是 1；`leader` 整个可以不写。
-- 名字按种类从上往下编号：上面是 `claude`、`claude-2`、`claude-3`、`codex`。corral 里是 `swarm/<场>/claude-2`。
-- 不认识的字段、种类、这一家不能选的强度、人数不对，都报用法不对，退出码 2，一个 agent 都不开。模型名不查，照原样交给那一家：写错了要等它开口才知道，那一家会显示 `failed`。
+- 同一种能有几行。`model`、`effort` 不写就不给那一家带参数；`count` 不写是 1；`leader` 整个可以不写，种类固定 Claude Code。
+- 名字按种类从上往下编号：上面是 `claude`、`claude-2`、`claude-3`、`codex`。corral 里是 `swarm/<场>/claude-2`。留言的 `from`、`show`、`ls` 都用这个名字。
+- 不认识的字段或种类、这一家不能选的强度、数量是 0、总人数不在范围里：退出码 2，写明哪里不对，一个 agent 都不开。
+- 模型名不查，照原样交给那一家。
 
-**能参加哪几家**（主控提议）：`ranch swarm kinds`
+### `ranch swarm kinds`
 
 ```json
 {"ok":true,"min":2,"max":10,"kinds":[
- {"kind":"claude","efforts":["low","medium","high","xhigh","max"],"model_list":false},
- {"kind":"canter","efforts":null,"model_list":false},
- {"kind":"omp","efforts":["…"],"model_list":true}]}
+ {"kind":"claude","efforts":["low","medium","high","xhigh","max"],"model_list":false}]}
 ```
 
-- `efforts` 是 `null` 就是不能选。`min`、`max` 也从这里给，以后放宽只改 ranch 一处。
-- `model_list` 是 `true` 的，`ranch swarm models <种类>` 给出 `{"ok":true,"models":[{"id":"…","efforts":[…]}]}`，没有按模型分的强度时 `efforts` 是 `null`。要联网，打开选单时才问，不要轮询。
-- 旧版 ranch 没有 `kinds`，退出码 2：paddock 照现在的四家、每家一个来。
+六种都列。`efforts` 是 `null` 表示不能选。`min`、`max` 和开场时查人数用的是同一处。
 
-**`show` 的成员**加 `kind`、`model`、`effort`，后两项是开场时写的，没写是 `null`（默认）。实际用的是哪个模型，`corral transcript` 能查。
+### `ranch swarm models <种类>`
+
+`{"ok":true,"models":[{"id":"deepseek/deepseek-flash","efforts":["low","high","max"]}]}`
+
+- `id` 是能直接写进名单 `model` 的写法。`efforts`：这个模型能选的；`[]` 是它不能选；`null` 是不知道，照 `kinds` 给的选。
+- 只有 `model_list` 是 `true` 的能问，别的退出码 2。最多等 15 秒；那一家没装、没登录、超时，退出码 1，写明原因。
+
+### 各家
+
+| 种类 | 启动命令 | 模型 | 强度 | `model_list` |
+| --- | --- | --- | --- | --- |
+| claude | 照现在 | `--model` | `--effort`：low medium high xhigh max | false |
+| codex | 照现在 | `-m` | `-c model_reasoning_effort="…"`：low medium high xhigh max ultra persistent | false |
+| agy | 照现在 | `--model` | 先不能选，`efforts` 给 `null`（模型名里已带强度，和 `--effort` 一起写听谁的还没试清楚；用户 2027-01-01 定） | true，`agy models`，`efforts` 给 `null` |
+| canter | 照现在 | `--model` | 不能选 | false |
+| pi | `pi` | `--model` | `--thinking`：off minimal low medium high xhigh max | true，`pi --list-models`，`id` 是「provider/model」，thinking 是 no 的给 `[]`，yes 的给 `null` |
+| omp | `omp --approval-mode yolo` | `--model` | `--thinking`：off minimal low medium high xhigh max persistent auto | true，`omp models --json`，`id` 用 `selector`，`thinking` 是 `null` 的给 `[]` |
+
+### `show` 的成员
+
+加 `kind`、`model`、`effort`，组长也有。后两项是开场时写的，没写是 `null`。旧版开的场：`kind` 照名字和角色给，另两项是 `null`。
 
 ## 要做的
 
-- 各家的启动参数收在一处，现在写死在 `corral.rs` 的 `start` 里。
-- `@` 认整个名字：写 `@claude-2` 不会叫到 `claude`。现在 `postman.rs` 的 `discussion_turn` 用 `contains("@claude")`，会叫错。
-- 「每 3 条叫一次组长」和「连着 3 次没人说就收场」改成「人数的一半，至少 3」（用户已定）：6 个人以内不变，10 个人是 5。过目 4 分钟、讨论时一次只叫一家都不改。理由见文末。
-
-## 各家怎么选（2027-01-01 看 `--help`，没真开 agent 试过）
-
-| 种类 | 模型 | 强度 | 模型列表 |
-| --- | --- | --- | --- |
-| claude | `--model` | `--effort` low 到 max | 没有，paddock 用自己的那份 |
-| codex | `-m` | `-c model_reasoning_effort=…` | `codex debug models`，只是调试命令；paddock 用自己的那份 |
-| agy | `--model` | `--effort` | `agy models`，模型名里已带强度（`gemini-4-neon-high`），和 `--effort` 一起写听谁的，要实测 |
-| pi | `--model` | `--thinking` | `pi --list-models` |
-| omp | `--model` | `--thinking` | `omp models --json`，带每个模型能用的强度 |
-| canter | `--model` | 没有 | 没有，手填 |
-
-pi、omp 免确认的启动命令照派活表：`pi`、`omp --approval-mode yolo`。
-
-## 主控建议顺手修的（R91 审查提的，等用户定）
-
-- 通知开场 agent：追问没谈成时写明；没人追问时用回原来那句「已结束」。
-- `ask --help`、只写场号忘了写问题，报用法，不要真的开一轮。
+- 上面的格式。以后加一种 agent，只改 `crates/swarm` 里的一处。
+- `@` 认整个名字：写 `@claude-2` 只叫它，写 `@claude` 不会因为别人叫 `claude-2` 而叫错。后面直接跟中文、标点的照样认得出。
+- 「每 3 条叫一次组长」和「连着 3 次没人说就收场」都改成「开场人数的一半，向上取整，至少 3」。追问也一样。过目 4 分钟、讨论时一次只叫一家不改。
+- R91 审查提的两处一起修：
+  - 通知开场的 agent：第 1 轮用回原句「swarm X 已结束，请用 …」；追问谈成写「第 N 轮追问已结束」，没谈成再写明「这次没谈成，结论仍是上一份」。谈没谈成看那一轮自己的结果，不看当前轮。
+  - `ask` 的问题以 `--` 开头，或只给了一个参数而它就是现有的场号：报用法，退出码 2，不开始追问。
+- 写进 `docs/CONTRACT.md`，理由写进 `docs/DESIGN.md` §11。
 
 ## 对 paddock 的影响
 
-兼容新增，不写名单时不用动。界面在 P5-275 里做。
-
-## 不做
-
-- 换组长的种类，或不要组长。改默认的次数和时长。存常用搭配。超过 10 个（R97）。
+兼容新增，现有调用不用动：`--with claude,codex` 开出来的和现在一样。`show` 的成员只多三个字段。旧版 ranch 没有 `kinds`，退出码 2，paddock 据此退回现在的四家。
 
 ## 怎么算做完
 
-派之前由用户定。
+- 上面「命令和输出」「要做的」都做到。
+- 现有测试一个不改，全过。
+- 验证只做这些：
+  - 新增测试只挑最容易错的五种：
+    1. 名单有两行 claude、带组长：编号、各家启动参数、`show` 都对，没写的不带参数；
+    2. 名单写错（不认识的字段、canter 写了强度、一共 11 个）：退出码 2，一个 agent 都没开；
+    3. `@claude-2` 和 `@claude` 各叫对人；
+    4. 10 个人时，连着 3 次没人说不收场、每 5 条叫一次组长；
+    5. `ask` 用错不开始；追问没谈成的通知写明了。
+  - 真跑一次 `ranch swarm models agy`、`pi`、`omp`，看输出对不对。只列模型，不开 agent。
+  - `cargo build -p ranch` 之后 `cargo test --all-targets` 跑一次；`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check`、`git diff --check`。
 
-## 人多以后几条规矩的依据（2027-01-01 读代码，对照 `261231-1` 那一场的时间；没用多人场试过）
+  觉得不够，在回复里说，不要自己加。
+- 部署以后，主控在用户在场时用真的 pi、omp 各开一场，看能留言、能被叫、能收场。这一步你不用做。
 
-- 过目不是一次只叫一家，`next` 里会接连叫还没过目的。那一场三家的过目留言前后只差 3 秒，最慢的一家再晚 20 秒，4 分钟够。
-- 讨论中平均约 15 秒一条。10 个人、每人 4 条、连组长约 40 次，十来分钟，在默认 20 分钟以内。
-- 每 3 条叫一次组长，10 个人时组长说话会比谁都多。
-- 第一轮没说的也算进「连着没人说」，10 个人里最后 3 个没说，就会跳过讨论直接写初稿。
+## 不要做
+
+- 不做：换组长的种类或不要组长、存常用搭配、超过 10 个、分组、给 agy 选强度、「什么题配什么人」的说明、改默认的次数和时长、替用户挑模型或拦下某个模型。
+- 不改 `crates/corral`、`crates/pony`、`crates/dispatch`、`crates/fence`、打包、部署、技能和现有测试。不读派活表。
+- 测试用假的 `corral` 和隔离的 HOME，不开真实 agent，不碰用户的 agent，不动 `~/.ranch/swarm/` 里已有的场。
+- 不要按项目名或路径批量杀进程（`pkill -f ranch`、`pkill -f corral` 这类）：主控和别的 agent 的进程命令行里都带着项目名和工作目录，一条命令能把它们全杀掉。停自己起的进程用起的时候记下的 PID。
+- 碰到要拿主意的事（包括想改「命令和输出」里的任何一处），停下来，在回复里写清问题、可选办法和你的建议，然后结束这一轮，等主控回复再接着做；不在自己窗口里问用户，不开着命令等，不要自己换别的办法。主控的决定写进完成记录。
+- 不合并到 main，不推送。只在 `r95` 上提交。
+
+## 做完
+
+在本文件末尾追加「## 完成记录」（在你的分支里提交）：做了什么、验证了什么、拿主意的地方、没做的事、踩过的坑，各几句话。踩过的坑指试了不行、换了办法的，工具或环境的行为和预想不一样的；没有就写「没有」，不要凑。回复里只写这几样，加上有没有要主控决定的事。命令都在前台跑完，全部做完后，回复最后一行写 DONE。
