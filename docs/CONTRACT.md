@@ -865,12 +865,15 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 
 用户点名才开。agent 可以建议，不能自行开场。各家免确认、不套沙箱。「只看材料、不改文件」靠提示约束。开场的 agent 设了 `child-sandbox` 时直接拒绝。开场者可以是用户，也可以是用户指定的 corral agent。无需 paddock 或常驻主控。
 
-场号由本地日期和当天的序号组成，例如 `261231-1`。只有一场没解散时可省略场号。解散后凭场号仍能查看。除 `watch` 外，每条命令向标准输出写一行 JSON，成功时 `ok:true`、退出码 0。
+场号由本地日期和当天的序号组成，例如 `261231-1`。只有一场没解散时可省略场号。解散后凭场号仍能查看。除 `watch` 和 `guide` 外，每条命令向标准输出写一行 JSON，成功时 `ok:true`、退出码 0。
+
+`ranch swarm --help` 或 `ranch swarm -h` 查用法，退出码 0。子命令最后一个参数是 `--help` 或 `-h` 时，只返回用法错误（`error:"usage"`，`message` 给出用法），退出码 2，不执行命令（R96）。`say --help` 不发留言、不占发言次数。paddock 现有调用不用改，插话或追问的整句话是这两个参数之一时会被拒收。从标准输入读的正文不受影响。
 
 ### 开场、旁观和管理
 
 | 命令 | 效果 |
 | --- | --- |
+| `ranch swarm guide` | 给主控看什么题配什么人。向标准输出原样印出内置的 Markdown 说明，退出码 0，不读用户目录、不联网。旧版没有这条命令，退出码 2（R96） |
 | `ranch swarm start "<题目>" --with claude:2,codex [--task <编号>]` | 按名单新开参加者，再开一个 Claude Code 组长。也可以用 `--roster <文件>` 代替 `--with <名单>`。开好就返回，邮差在后台主持讨论。中途开不起来则回收这次已开的 agent 并报错 |
 | `ranch swarm kinds` | 列出参加者人数范围、种类、强度和能否查模型 |
 | `ranch swarm models <种类>` | 列出这一家可用的模型和各模型的强度 |
@@ -898,7 +901,7 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 
 参加者共 2 到 10 人，组长另算。`--with` 和 `--roster` 必须给一个，只能给一个。
 
-- `--with claude:2,codex` 开两个 Claude Code、一个 Codex，模型和强度都用各家默认值。数量省略时是 1，同一种类只能写一次。
+- `--with claude:2,codex` 开两个 Claude Code、一个 Codex，模型和强度都用各家默认值。数量省略时是 1，同一种类只能写一次。写成 `--with claude:0` 时提示「名单第 1 项的数量必须大于 0」。
 - `--roster 名单.json` 读文件，`--roster -` 从标准输入读同样的 JSON。同一种类可以有几行，按顺序展开。`count` 省略时是 1。`leader` 可省略，只能写 `model`、`effort`。参加者和组长没写哪一项就不传那一项参数。模型名原样交给那一家，不查模型列表。
 
 ```json
@@ -909,7 +912,7 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
  "leader":{"model":"opus[1m]","effort":"high"}}
 ```
 
-上例按种类编号为 `claude`、`claude-2`、`claude-3`、`codex`。留言的 `from`、`show` 的成员 `id` 和 `ls` 的成员名单都用这些名字，corral 名字如 `swarm/261231-1/claude-2`。组长仍叫「组长」，corral 名字以 `/leader` 结尾。`@claude-2` 和 `@claude` 只叫对应的人，名字后可紧跟中文或标点。未知字段或种类、这一家不支持的强度、数量不是正整数或总人数越界，都报用法错误，退出码 2，一个 agent 都不开。
+上例按种类编号为 `claude`、`claude-2`、`claude-3`、`codex`。留言的 `from`、`show` 的成员 `id` 和 `ls` 的成员名单都用这些名字，corral 名字如 `swarm/261231-1/claude-2`。组长仍叫「组长」，corral 名字以 `/leader` 结尾。`@claude-2` 和 `@claude` 只叫对应的人，名字后可紧跟中文或标点。`@codex-请看`、`__@codex__` 都叫 `codex`，`@claude-2-请看` 只叫 `claude-2`（R96）。未知字段或种类、这一家不支持的强度、数量不是正整数或总人数越界，都报用法错误，退出码 2，一个 agent 都不开。
 
 `kinds` 返回如下。程序可按 `min`、`max` 限制总人数。`efforts` 是这一家可选的强度，`null` 表示不能单选强度。旧版 ranch 不支持 `kinds`，退出码 2，paddock 可退回原来的四家和 `--with` 写法。
 

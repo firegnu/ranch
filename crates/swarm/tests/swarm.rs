@@ -86,6 +86,25 @@ impl Home {
 }
 
 #[test]
+fn guide_prints_markdown() {
+    let h = Home::new();
+    let out = h.command(None).arg("guide").output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, include_bytes!("../src/guide.md"));
+}
+
+#[test]
+fn say_help_does_not_post_or_use_the_turn() {
+    let h = Home::new();
+    let s = h.start("claude,codex");
+    let codex = &s["members"][1];
+    h.run(Some(codex), &["say", "--help"], 2);
+    assert_eq!(h.run(Some(codex), &["say", "第一条"], 0)["n"], 1);
+    h.run(None, &["stop"], 0);
+    h.until(|r| r["postman"] == "exited");
+}
+
+#[test]
 fn task_and_cwd_survive_close_and_old_rooms_have_no_task() {
     let h = Home::new();
     let task = " P5-266 / 看板 ";

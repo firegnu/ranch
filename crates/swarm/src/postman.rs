@@ -167,7 +167,7 @@ pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
             .collect::<Vec<_>>()
             .join("、");
         return Err(denied(&format!(
-            "{missing}，追问需要原组长和至少两家参加者"
+            "{missing}，追问需要原组长和至少两名参加者"
         )));
     }
     room.followups.push(Round::new(
@@ -334,10 +334,18 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
 
 fn mentions(text: &str, id: &str) -> bool {
     text.split('@').skip(1).any(|s| {
-        s.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        s.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
             .next()
+            .map(|name| name.trim_end_matches('-'))
             == Some(id)
     })
+}
+
+#[test]
+fn mentions_allow_trailing_hyphens_after_the_whole_name() {
+    assert!(mentions("@codex-请看", "codex"));
+    assert!(mentions("@claude-2-请看", "claude-2"));
+    assert!(!mentions("@claude-2-请看", "claude"));
 }
 
 fn discussion_turn(r: &Room, states: &[Status], interval: usize) -> Option<usize> {

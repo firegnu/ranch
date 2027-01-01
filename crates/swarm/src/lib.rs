@@ -17,6 +17,7 @@ use std::{
 
 const USAGE: &str = "用户点名才开。agent 可以建议，不能自己决定开场。
 各家免确认、不套沙箱。只看材料、不改文件只写在说明里，程序拦不住。
+ranch swarm guide
 ranch swarm start <题目> (--with claude:2,codex | --roster <文件或 ->) [--cwd <目录>] [--task <编号>] [--turns 4] [--minutes 20]
   也可以用 --file <题目.md> 代替题目。参加者共 2 到 10 人，另加 Claude Code 组长。
   --with 每种写一次，省略数量为 1。--roster 读 JSON，- 从标准输入读。
@@ -110,6 +111,11 @@ pub fn run(args: &[&str]) -> u8 {
 fn execute(args: &[&str]) -> Result<Value> {
     match args {
         ["--help" | "-h"] => return Ok(json!({"ok":true,"usage":USAGE})),
+        [.., "--help" | "-h"] => return Err(usage(USAGE)),
+        ["guide"] => {
+            io::stdout().lock().write_all(include_bytes!("guide.md"))?;
+            return Ok(Value::Null);
+        }
         ["kinds"] => return Ok(roster::kinds()),
         ["models", kind] => return roster::models(kind),
         _ => {}
