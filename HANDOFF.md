@@ -84,7 +84,7 @@
 - pony 答 canter（R58）：用 apply_patch 改文件的模型（canter `apply_patch_models`），改文件框在 Slack 上只给「拒绝」；canter 子 agent 的框照旧「回电脑处理」；Slack 真机验收不专门做（用户 11-11：先接入，实际用到有问题再修）。
 - 全套测试偶有 1 个失败、再跑就过：hook 协议测试等合成 agent 写参数文件超时（R17b 见过一次，没复现，原因未查明；最像 `protocol.rs` 的 `injected_hooks_use_the_namespace_entry_and_adapter_arguments_are_preserved`，R54 在它的等待处加了诊断，再失败时断言信息里有 status、read、pen.log，照这些查）。
 - `crates/corral/tests/protocol.rs` 的 `pi_send_prefers_a_matching_input_even_for_a_slash_prefix` 偶发失败（2027-01-01 R91 审查时见过一次，`confirmed` 是 `false`，当时另有 agent 在跑；接着全套重跑就过，原因没查明）。
-- `tests/kimi.rs` 的 `prompt_waits_for_the_editor_and_keeps_a_leading_dash`、`stop_waits_for_the_kimi_command_tree_and_leaves_unrelated_processes_alive` 偶发失败（12-26 各见过一次，都是机器忙时，单独跑 3 次都过）：测试等文件出现就读，可能读到还没写内容的空文件。
+- `tests/kimi.rs` 的 `prompt_waits_for_the_editor_and_keeps_a_leading_dash`、`stop_waits_for_the_kimi_command_tree_and_leaves_unrelated_processes_alive` 偶发失败（12-26 各见过一次，都是机器忙时，单独跑 3 次都过；前一条 2027-01-01 R95 审查时又见一次，单独重跑就过）：测试等文件出现就读，可能读到还没写内容的空文件。
 - `corral history`（R61 审查第 3、4 条）：每次存档都要把 `.history` 里全部旧存档读一遍，存档特别多时 `ls` 清理和同名重开变慢（300 份、每份 1000 段时约 0.1 秒）；磁盘写满时会留下不会自动删的 `.tmp` 小文件。改法见 `docs/任务/R61-审查.md`。
 - agy 的已知限制见 DESIGN §7「接入 agy」。
 - agy 打断认的是它屏幕上那行 `⎿  Interrupted · What should Antigravity CLI do instead?`（R79）。agy 升级后先用真的 agy 打断一次看认不认得出；认不出就一直是 `working`。
