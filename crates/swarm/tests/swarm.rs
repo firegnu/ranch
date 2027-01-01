@@ -482,3 +482,169 @@ fn revision_has_two_fresh_reminders_with_the_draft_and_review_comments() {
     }
     exhaust(&h, 4, json!(DRAFT));
 }
+
+fn finish_round(h: &Home, final_text: &str) -> Value {
+    h.file("leader.state", "idle");
+    let s = h.until(|r| r["phase"] == "concluding" && !h.read("leader.sent").is_empty());
+    let members = s["members"].as_array().unwrap();
+    let leader = &members[2];
+    conclude(h, leader, DRAFT, 0);
+    for m in &members[..2] {
+        let name = m["id"].as_str().unwrap();
+        h.file(&format!("{name}.state"), "idle");
+        h.until(|_| h.read(&format!("{name}.sent")).contains("组长初稿"));
+        h.run(Some(m), &["say", "同意"], 0);
+    }
+    h.file("leader.state", "idle");
+    h.until(|r| r["phase"] == "revising" && h.read("leader.sent").contains("改定结论"));
+    conclude(h, leader, final_text, 0);
+    h.run(None, &["show"], 0)
+}
+
+fn completed(h: &Home, opener: Option<&Value>) -> Value {
+    let s = h.run(
+        opener,
+        &["start", "题目", "--with", "claude,codex", "--turns", "1"],
+        0,
+    );
+    for m in &s["members"].as_array().unwrap()[..2] {
+        h.run(Some(m), &["say", "第一条"], 0);
+    }
+    let end = finish_round(h, &DRAFT.replace("甲", "原结论"));
+    if opener.is_some() {
+        return end;
+    }
+    h.until(|r| r["postman"] == "exited")
+}
+
+#[test]
+fn follow_up_keeps_the_previous_conclusion_until_revision() {
+    let h = Home::new();
+    let first = completed(&h, None);
+    for name in ["claude", "codex", "leader"] {
+        h.file(&format!("{name}.sent"), "");
+    }
+    let question = "@codex 远端怎么办？";
+    let old = &first["conclusion"];
+    let previous = json!({"round":1,"question":null,"first_n":1,"started_at":first["started_at"],
+        "ended_at":first["ended_at"],"end_reason":"done","conclusion":old});
+    let s = h.run(None, &["ask", first["id"].as_str().unwrap(), question], 0);
+    assert_eq!(s["phase"], "discussing");
+    assert_eq!(s["started_at"], first["started_at"]);
+    assert_eq!(s["round"], 2);
+    assert_eq!(s["conclusion"], *old);
+    assert!(s["draft"].is_null() && s["ended_at"].is_null() && s["end_reason"].is_null());
+    assert_eq!(s["turns"], 2);
+    assert_eq!(s["minutes"], 10);
+    assert_eq!(s["members"][1]["turns_left"], 2);
+    assert_eq!(s["last_n"], 5);
+    assert_eq!(s["messages"][4]["role"], "user");
+    assert_eq!(s["messages"][4]["text"], question);
+    let mut current = json!({"round":2,"question":question,"first_n":5,
+        "started_at":s["round_started_at"],"ended_at":null,"end_reason":null,"conclusion":null});
+    assert_eq!(s["rounds"], json!([previous, current]));
+    let ls = h.run(None, &["ls"], 0);
+    let summary = &ls["swarms"][0];
+    assert_eq!(summary["round"], 2);
+    assert_eq!(summary["round_started_at"], s["round_started_at"]);
+    assert_eq!(summary["has_conclusion"], true);
+
+    h.file("codex.state", "idle");
+    let live = h.until(|_| !h.read("codex.sent").is_empty());
+    assert_eq!(live["conclusion"], *old);
+    assert!(h.read("codex.sent").contains(question));
+    assert!(h.read("codex.sent").contains("原结论"));
+    h.run(Some(&s["members"][1]), &["say", "也支持远端"], 0);
+    h.run(None, &["tell", "@组长 收场吧"], 0);
+    let revised = DRAFT.replace("甲", "追问远端，补充支持远端");
+    let end = finish_round(&h, &revised);
+    assert!(h.read("leader.sent").contains("原结论"));
+    assert!(h.read("claude.sent").contains(question));
+    assert_eq!(end["conclusion"], revised);
+    assert_eq!(end["end_reason"], "done");
+    current["ended_at"] = end["ended_at"].clone();
+    current["end_reason"] = json!("done");
+    current["conclusion"] = json!(revised);
+    assert_eq!(end["rounds"], json!([previous, current]));
+}
+
+#[test]
+fn stopped_follow_up_reports_the_old_conclusion() {
+    let h = Home::new();
+    let first = completed(&h, None);
+    h.run(None, &["ask", "再问一句"], 0);
+    h.run(None, &["stop"], 0);
+    let end = h.until(|r| r["postman"] == "exited");
+    assert_eq!(end["conclusion"], first["conclusion"]);
+    assert_eq!(end["end_reason"], "done");
+    assert_eq!(end["rounds"][1]["end_reason"], "stopped");
+    assert_eq!(end["rounds"][1]["ended_at"], end["ended_at"]);
+    assert!(end["rounds"][1]["conclusion"].is_null());
+    let out = h.command(None).arg("watch").output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("这次追问没谈成，下面是上一份结论\n## 答案\n原结论"));
+}
+
+#[test]
+fn too_few_original_members_leaves_the_room_untouched() {
+    let h = Home::new();
+    let first = completed(&h, None);
+    let dir = format!(".ranch/swarm/{}", first["id"].as_str().unwrap());
+    let state = format!("{dir}/state.json");
+    let board = format!("{dir}/board.jsonl");
+    let before = (h.read(&state), h.read(&board));
+    h.file("codex.instance", "replacement");
+    let error = h.run(None, &["ask", "再问一句"], 4);
+    assert!(error["message"].as_str().unwrap().contains("codex"));
+    assert_eq!(before, (h.read(&state), h.read(&board)));
+    assert_eq!(h.run(None, &["show"], 0), first);
+}
+
+#[test]
+fn follow_up_starts_while_the_previous_notification_is_pending() {
+    let h = Home::new();
+    let opener = json!({"agent":"ranch/main","instance":"original"});
+    h.file("main.instance", "original");
+    h.file("main.state", "idle");
+    h.file("main.refuse", "7");
+    completed(&h, Some(&opener));
+    h.until(|r| r["postman"] == "running" && !h.read("main.attempt").is_empty());
+    h.file("main.state", "working");
+    h.file("main.refuse", "");
+    let start = Instant::now();
+    let s = h.run(Some(&opener), &["ask", "还有呢？"], 0);
+    assert!(start.elapsed() < Duration::from_secs(20));
+    assert_eq!(s["messages"][4]["role"], "opener");
+    assert_eq!(s["phase"], "discussing");
+    h.file("claude.state", "idle");
+    h.until(|_| h.read("claude.sent").contains("还有呢？"));
+    assert!(h.read("main.sent").is_empty());
+    h.run(None, &["stop"], 0);
+    for count in 1..=2 {
+        h.file("main.state", "idle");
+        h.until(|_| h.read("main.sent").lines().count() >= count);
+    }
+    h.until(|r| r["postman"] == "exited");
+}
+
+#[test]
+fn legacy_room_can_be_listed_viewed_and_asked() {
+    let h = Home::new();
+    let first = completed(&h, None);
+    let path = format!(".ranch/swarm/{}/state.json", first["id"].as_str().unwrap());
+    let mut old: Value = serde_json::from_str(&h.read(&path)).unwrap();
+    for key in ["round", "first_n", "question", "followups"] {
+        old.as_object_mut().unwrap().remove(key);
+    }
+    h.file(&path, &old.to_string());
+    let ls = h.run(None, &["ls"], 0);
+    assert_eq!(ls["swarms"][0]["round"], 1);
+    assert_eq!(ls["swarms"][0]["round_started_at"], first["started_at"]);
+    let show = h.run(None, &["show"], 0);
+    assert_eq!(show["round"], 1);
+    assert_eq!(show["rounds"][0]["conclusion"], first["conclusion"]);
+    let asked = h.run(None, &["ask", "再问一句"], 0);
+    assert_eq!(asked["round"], 2);
+    assert_eq!(asked["rounds"][0], show["rounds"][0]);
+    h.run(None, &["stop"], 0);
+}

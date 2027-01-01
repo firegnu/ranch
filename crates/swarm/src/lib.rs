@@ -21,6 +21,8 @@ ranch swarm start <题目> --with claude,codex,agy,canter [--cwd <目录>] [--ta
 ranch swarm watch [<场>]
 ranch swarm show [<场>] [--after N]
 ranch swarm tell [<场>] <话>
+ranch swarm ask [<场>] <问题>
+  有结论、还没解散时可追问。开场的 agent 只在用户要求追问时用。
 ranch swarm stop [<场>]
 ranch swarm close [<场>]
 ranch swarm ls
@@ -90,15 +92,26 @@ fn execute(args: &[&str]) -> Result<Value> {
         ["start" | "__postman", rest @ ..] => {
             who.check(&root, false)?;
             if args[0] == "start" {
-                postman::launch(rest)
+                postman::launch("__postman", rest)
             } else {
                 postman::open(&root, who, Options::parse(rest)?)
             }
         }
+        ["ask" | "__ask", rest @ ..] => {
+            who.check(&root, false)?;
+            if args[0] == "ask" {
+                return postman::launch("__ask", rest);
+            }
+            let (question, ids) = rest
+                .split_last()
+                .filter(|(q, _)| !q.trim().is_empty())
+                .ok_or_else(|| usage("请写要追问的问题"))?;
+            postman::ask(&select(&root, ids)?, who, question)
+        }
         ["ls"] => {
             let mut swarms = Vec::new();
             for r in board::list(&root)? {
-                swarms.push(r.summary(board::postman(&root.join(&r.id))?));
+                swarms.push(r.summary(board::postman(&root.join(&r.id), &r)?));
             }
             Ok(json!({"ok":true,"swarms":swarms}))
         }
@@ -115,7 +128,7 @@ fn execute(args: &[&str]) -> Result<Value> {
                 return watch(&dir);
             }
             let r = board::load(&dir)?;
-            Ok(r.public(board::postman(&dir)?, after))
+            Ok(r.public(board::postman(&dir, &r)?, after))
         }
         [op @ ("stop" | "close" | "tell"), rest @ ..] => {
             who.check(&root, false)?;
@@ -149,13 +162,9 @@ fn execute(args: &[&str]) -> Result<Value> {
             if r.phase == Phase::Revising {
                 return Err(denied("组长已开始改定，不能再插话"));
             }
-            let role = if who.instance.is_none() {
-                "user"
-            } else if who.name == r.opened_by && who.instance == r.opener_instance {
-                "opener"
-            } else {
-                return Err(denied("只有用户和开场的 agent 可以插话"));
-            };
+            let role = who
+                .role(&r)
+                .ok_or_else(|| denied("只有用户和开场的 agent 可以插话"))?;
             if text.contains("@组长 收场吧") {
                 r.wrap = true;
             }
@@ -217,7 +226,7 @@ fn writable(dir: &Path, r: &mut Room) -> Result<()> {
     if r.done() {
         return Err(denied("本场已经结束"));
     }
-    if board::postman(dir)? == "lost" {
+    if board::postman(dir, r)? == "lost" {
         return Err(denied("邮差已经退出，请先停场"));
     }
     r.tick();
@@ -264,7 +273,7 @@ fn conclude(dir: &Path, r: &mut Room, i: usize, text: &str) -> Result<Value> {
         r.review_started_tick = board::awake();
         r.conclude_calls = 0;
     } else {
-        r.conclusion = Some(text.into());
+        r.current_mut().conclusion = Some(text.into());
         r.finish("done");
     }
     board::save(dir, r)?;
@@ -399,13 +408,20 @@ fn watch(dir: &Path) -> Result<Value> {
         }
         after = r.messages.len();
         if r.done() {
-            if let Some(s) = r.conclusion {
+            if let Some(s) = r.conclusion() {
+                if r.current().conclusion.is_none() {
+                    println!("这次追问没谈成，下面是上一份结论");
+                }
                 println!("{s}");
             }
             return Ok(Value::Null);
         }
-        if board::postman(dir)? == "lost" {
-            println!("! 邮差意外退出，请先 stop 再 close");
+        if board::postman(dir, &r)? == "lost" {
+            if r.conclusion().is_some() {
+                println!("! 邮差意外退出，请先 stop 再 ask 或 close");
+            } else {
+                println!("! 邮差意外退出，请先 stop 再 close");
+            }
             return Ok(Value::Null);
         }
         for (i, m) in r.members.iter().enumerate() {

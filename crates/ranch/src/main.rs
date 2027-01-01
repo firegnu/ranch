@@ -9,6 +9,7 @@ const USAGE: &str = "Usage:
   ranch swarm start <题目> --with <名单>
   ranch swarm watch|show|stop|close [<场>]
   ranch swarm tell [<场>] <话>
+  ranch swarm ask [<场>] <问题>  （开场的 agent 只在用户要求追问时用）
   ranch swarm ls
   ranch swarm --help
   ranch dispatch route < SUMMARY
