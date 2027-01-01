@@ -1,10 +1,11 @@
 //! The command-line discussion board. Only the postman polls corral.
 mod board;
 mod corral;
+mod grouped;
 mod postman;
 mod roster;
 
-use board::{Actor, LEADER, Message, Phase, Room, local, now};
+use board::{Actor, Member, Message, Phase, Room, local, now};
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -18,8 +19,10 @@ use std::{
 const USAGE: &str = "用户点名才开。agent 可以建议，不能自己决定开场。
 各家免确认、不套沙箱。只看材料、不改文件只写在说明里，程序拦不住。
 ranch swarm guide
+ranch swarm plan (--with <名单> | --roster <文件或 ->)
 ranch swarm start <题目> (--with claude:2,codex | --roster <文件或 ->) [--cwd <目录>] [--task <编号>] [--turns 4] [--minutes 20]
-  也可以用 --file <题目.md> 代替题目。参加者共 2 到 10 人，另加 Claude Code 组长。
+  也可以用 --file <题目.md> 代替题目。人数范围见 kinds，超过 max 自动分组，另加 Claude Code 组长和总组长。
+  plan 只预览名单。分组后用 场号/g1 看第一组，场号/top 看组长会。分组场暂不支持追问，只能整场解散。
   --with 每种写一次，省略数量为 1。--roster 读 JSON，- 从标准输入读。
   例如 {\"members\":[{\"kind\":\"claude\",\"count\":2,\"model\":\"sonnet\"}],\"leader\":{\"effort\":\"high\"}}
   start、show 和 ls 都返回 cwd 和 task，没写 --task 时 task 为 null。解散后仍可查。
@@ -117,6 +120,9 @@ fn execute(args: &[&str]) -> Result<Value> {
             return Ok(Value::Null);
         }
         ["kinds"] => return Ok(roster::kinds()),
+        ["plan", "--with", names] => return Ok(roster::Roster::parse(Some(names), None)?.plan()),
+        ["plan", "--roster", file] => return Ok(roster::Roster::parse(None, Some(file))?.plan()),
+        ["plan", ..] => return Err(usage("请用 --with 或 --roster 指定一份名单，二选一")),
         ["models", kind] => return roster::models(kind),
         _ => {}
     }
@@ -127,7 +133,7 @@ fn execute(args: &[&str]) -> Result<Value> {
     let who = Actor::current()?;
     match args {
         ["start" | "__postman", rest @ ..] => {
-            who.check(&root, false)?;
+            who.check(&root, None)?;
             if args[0] == "start" {
                 postman::launch("__postman", rest)
             } else {
@@ -135,7 +141,7 @@ fn execute(args: &[&str]) -> Result<Value> {
             }
         }
         ["ask" | "__ask", rest @ ..] => {
-            who.check(&root, false)?;
+            who.check(&root, None)?;
             if args[0] == "ask" {
                 return postman::launch("__ask", rest);
             }
@@ -148,17 +154,31 @@ fn execute(args: &[&str]) -> Result<Value> {
                     "请用 ranch swarm ask [<场>] <问题>，问题不能以 -- 开头",
                 ));
             }
+            // A meeting is part of its parent even before its board exists.
+            if let [id] = ids
+                && let Some(parent) = id.strip_suffix("/top")
+            {
+                let dir = board::resolve(&root, Some(parent))?;
+                if !board::is_overview(&dir) {
+                    return Err(missing("找不到这一场"));
+                }
+                return postman::ask(&dir, who, question);
+            }
             postman::ask(&select(&root, ids)?, who, question)
         }
         ["ls"] => {
             let mut swarms = Vec::new();
             for r in board::list(&root)? {
-                swarms.push(r.summary(board::postman(&root.join(&r.id), &r)?));
+                let dir = root.join(&r.id);
+                swarms.push(if r.group_count.is_some() {
+                    grouped::summary(&dir, &r)?
+                } else {
+                    r.summary(board::postman(&dir, &r)?)
+                });
             }
             Ok(json!({"ok":true,"swarms":swarms}))
         }
         ["show" | "watch", rest @ ..] => {
-            who.check(&root, true)?;
             let (ids, after) = match rest {
                 [ids @ .., "--after", n] if args[0] == "show" => {
                     (ids, n.parse().map_err(|_| usage("--after 需要非负整数"))?)
@@ -166,6 +186,13 @@ fn execute(args: &[&str]) -> Result<Value> {
                 _ => (rest, 0),
             };
             let dir = select(&root, ids)?;
+            who.check(&root, Some(&dir))?;
+            if board::is_overview(&dir) {
+                if args[0] == "watch" {
+                    return grouped::watch(&dir);
+                }
+                return grouped::overview(&dir, &board::read_state(&dir)?);
+            }
             if args[0] == "watch" {
                 return watch(&dir);
             }
@@ -173,7 +200,7 @@ fn execute(args: &[&str]) -> Result<Value> {
             Ok(r.public(board::postman(&dir, &r)?, after))
         }
         [op @ ("stop" | "close" | "tell"), rest @ ..] => {
-            who.check(&root, false)?;
+            who.check(&root, None)?;
             let (ids, text) = if *op == "tell" {
                 let (text, ids) = rest.split_last().ok_or_else(|| usage("请写要插的话"))?;
                 if text.trim().is_empty() {
@@ -183,34 +210,50 @@ fn execute(args: &[&str]) -> Result<Value> {
             } else {
                 (rest, "")
             };
+            if let [id] = ids
+                && let Some((_, name)) = id.split_once('/')
+            {
+                if *op == "close" {
+                    return Err(usage("只能整场解散"));
+                }
+                if *op == "stop" && name == "top" {
+                    return Err(usage("不能单独停止组长会，请停整场"));
+                }
+            }
             let dir = select(&root, ids)?;
-            let _lock = board::lock(&dir, "write.lock")?;
+            if *op == "close" && board::is_overview(&dir) {
+                return grouped::close(&dir);
+            }
+            let _lock = board::write_lock(&dir)?;
             let mut r = board::load(&dir)?;
             if r.phase == Phase::Closed {
                 return Err(denied("本场已解散，只能查看"));
             }
             if *op == "close" {
-                return close(&dir, &mut r);
+                if !r.done() {
+                    return Err(denied("还在讨论，解散前请先 stop"));
+                }
+                let result = close_members(&r.id, &r.members)?;
+                r.phase = Phase::Closed;
+                board::save(&dir, &r)?;
+                return Ok(result);
             }
             if r.done() {
                 return Err(denied("本场已经结束"));
             }
             if *op == "stop" {
-                r.finish("stopped");
-                board::save(&dir, &r)?;
+                if r.group_count.is_some() {
+                    grouped::stop(&dir, &mut r)?;
+                } else {
+                    r.finish("stopped");
+                    board::save(&dir, &r)?;
+                }
                 return Ok(json!({"ok":true,"id":r.id}));
             }
-            writable(&dir, &mut r)?;
-            if r.phase == Phase::Revising {
-                return Err(denied("组长已开始改定，不能再插话"));
+            if r.group_count.is_some() {
+                return grouped::tell(&dir, &r, &who, text);
             }
-            let role = who
-                .role(&r)
-                .ok_or_else(|| denied("只有用户和开场的 agent 可以插话"))?;
-            if text.contains("@组长 收场吧") {
-                r.wrap = true;
-            }
-            post(&dir, &mut r, who.name, role, text)
+            tell(&dir, &mut r, &who, text)
         }
         ["say", _] | ["conclude"] => {
             let text = match args {
@@ -221,7 +264,12 @@ fn execute(args: &[&str]) -> Result<Value> {
             if !dir.is_dir() {
                 return Err(denied("你没有参加讨论"));
             }
-            let _lock = board::lock(&dir, "write.lock")?;
+            let dir = if board::is_overview(&dir) {
+                grouped::destination(&dir, &who)?
+            } else {
+                dir
+            };
+            let _lock = board::write_lock(&dir)?;
             let mut r = board::load(&dir)?;
             let i = r
                 .participant(&who)
@@ -243,10 +291,10 @@ fn execute(args: &[&str]) -> Result<Value> {
             m.last_turn = board::awake();
             let from = m.id.clone();
             let role = m.role();
-            if from == LEADER && text.contains("【收场】") {
+            if m.is_leader() && text.contains("【收场】") {
                 r.wrap = true;
             }
-            if from != LEADER && matches!(r.phase, Phase::FirstRound | Phase::Discussing) {
+            if !m.is_leader() && matches!(r.phase, Phase::FirstRound | Phase::Discussing) {
                 r.since_leader += 1;
                 r.mute = 0;
             }
@@ -279,6 +327,21 @@ fn writable(dir: &Path, r: &mut Room) -> Result<()> {
     Ok(())
 }
 
+fn tell(dir: &Path, r: &mut Room, who: &Actor, text: &str) -> Result<Value> {
+    writable(dir, r)?;
+    if r.phase == Phase::Revising {
+        return Err(denied("组长已开始改定，不能再插话"));
+    }
+    let role = who
+        .role(r)
+        .ok_or_else(|| denied("只有用户和开场的 agent 可以插话"))?;
+    if text.contains("@组长 收场吧") || (r.is_meeting() && text.contains("@总组长 收场吧"))
+    {
+        r.wrap = true;
+    }
+    post(dir, r, who.name.clone(), role, text)
+}
+
 fn post(dir: &Path, r: &mut Room, from: String, role: &str, text: &str) -> Result<Value> {
     let message = Message {
         n: r.messages.len() + 1,
@@ -291,7 +354,7 @@ fn post(dir: &Path, r: &mut Room, from: String, role: &str, text: &str) -> Resul
 }
 
 fn conclude(dir: &Path, r: &mut Room, i: usize, text: &str) -> Result<Value> {
-    if r.members[i].id != LEADER
+    if !r.members[i].is_leader()
         || !r.members[i].pending
         || !matches!(r.phase, Phase::Concluding | Phase::Revising)
     {
@@ -315,28 +378,28 @@ fn conclude(dir: &Path, r: &mut Room, i: usize, text: &str) -> Result<Value> {
         r.review_started_tick = board::awake();
         r.conclude_calls = 0;
     } else {
-        r.current_mut().conclusion = Some(text.into());
+        if r.is_meeting() {
+            let parent = dir.parent().unwrap();
+            grouped::finish(parent, &mut board::read_state(parent)?, "done", Some(text))?;
+        } else {
+            r.current_mut().conclusion = Some(text.into());
+        }
         r.finish("done");
     }
     board::save(dir, r)?;
     Ok(json!({"ok":true,"id":r.id}))
 }
 
-fn close(dir: &Path, r: &mut Room) -> Result<Value> {
-    if !r.done() {
-        return Err(denied("还在讨论，解散前请先 stop"));
-    }
-    let (closed, failed) = corral::close(&r.members);
+fn close_members(id: &str, members: &[Member]) -> Result<Value> {
+    let (closed, failed) = corral::close(members);
     if !failed.is_empty() {
         let mut e = Error::new(1, "close_failed", "还有 agent 没关掉，请重试解散");
-        e.value["id"] = json!(r.id);
+        e.value["id"] = json!(id);
         e.value["closed"] = json!(closed);
         e.value["failed"] = json!(failed);
         return Err(e);
     }
-    r.phase = Phase::Closed;
-    board::save(dir, r)?;
-    Ok(json!({"ok":true,"id":r.id,"closed":closed,"failed":failed}))
+    Ok(json!({"ok":true,"id":id,"closed":closed,"failed":failed}))
 }
 
 struct Options {
@@ -411,15 +474,7 @@ fn watch(dir: &Path) -> Result<Value> {
     loop {
         let r = board::load(dir)?;
         if prev != Some(r.phase) {
-            let phase = match r.phase {
-                Phase::FirstRound => "各说第一条",
-                Phase::Discussing => "讨论中",
-                Phase::Concluding => "组长写初稿",
-                Phase::Reviewing => "各家过目",
-                Phase::Revising => "组长改定",
-                Phase::Ended => "已结束",
-                Phase::Closed => "已解散",
-            };
+            let phase = r.phase.label();
             println!(
                 "swarm {} · {phase} · 已 {} 分钟 · {}",
                 r.id,

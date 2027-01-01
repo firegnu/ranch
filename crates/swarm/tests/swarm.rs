@@ -782,7 +782,7 @@ fn roster_errors_before_any_start() {
     for (bad, detail) in [
         (json!({"kind":"claude","typo":true}), "typo"),
         (json!({"kind":"canter","effort":"high"}), "canter"),
-        (json!({"kind":"omp","count":10}), "10"),
+        (json!({"kind":"omp","count":30}), "30"),
     ] {
         h.file(
             "roster.json",

@@ -14,6 +14,7 @@ use std::{
 
 const MIN: usize = 2;
 const MAX: usize = 10;
+const GROUPED_MAX: usize = 30;
 pub(crate) const LEADER_KIND: &str = "claude";
 
 type ModelList = (&'static [&'static str], fn(&str) -> Option<Vec<Value>>);
@@ -109,7 +110,7 @@ pub(crate) fn kinds() -> Value {
     let kinds = KINDS.iter().map(|k| json!({
         "kind": k.name, "efforts": k.effort.map(|(_, levels)| levels), "model_list": k.list.is_some()
     })).collect::<Vec<_>>();
-    json!({"ok":true,"min":MIN,"max":MAX,"kinds":kinds})
+    json!({"ok":true,"min":MIN,"max":MAX,"grouped_max":GROUPED_MAX,"kinds":kinds})
 }
 
 pub(crate) fn models(name: &str) -> Result<Value> {
@@ -281,9 +282,9 @@ impl Roster {
             check_effort(&row.kind, row.effort.as_deref(), &who)?;
             total = total.saturating_add(row.count);
         }
-        if !(MIN..=MAX).contains(&total) {
+        if !(MIN..=GROUPED_MAX).contains(&total) {
             return Err(usage(&format!(
-                "参加者应有 {MIN} 到 {MAX} 人，名单里有 {total} 人"
+                "参加者应有 {MIN} 到 {GROUPED_MAX} 人，名单里有 {total} 人"
             )));
         }
         check_effort(LEADER_KIND, roster.leader.effort.as_deref(), "组长")?;
@@ -312,34 +313,72 @@ impl Roster {
         })
     }
 
-    pub fn members(self, room: &str, turns: u32) -> Vec<Member> {
-        let mut members = Vec::new();
-        let mut counts = HashMap::new();
-        for row in self.members {
-            let n = counts.entry(row.kind.clone()).or_insert(0);
-            for _ in 0..row.count {
-                *n += 1;
-                let id = if *n == 1 {
-                    row.kind.clone()
-                } else {
-                    format!("{}-{n}", row.kind)
-                };
-                members.push(Member::new(
-                    room,
-                    &id,
-                    turns,
-                    row.model.clone(),
-                    row.effort.clone(),
-                ));
-            }
-        }
-        members.push(Member::new(
+    pub fn leader(&self, room: &str, id: &str) -> Member {
+        Member::new(
             room,
-            LEADER,
-            turns,
-            self.leader.model,
-            self.leader.effort,
-        ));
-        members
+            id,
+            1,
+            self.leader.model.clone(),
+            self.leader.effort.clone(),
+        )
+    }
+
+    pub fn groups(&self, room: &str, turns: u32) -> Vec<Vec<Member>> {
+        let mut rows: Vec<_> = self
+            .members
+            .iter()
+            .flat_map(|row| std::iter::repeat_n(row, row.count))
+            .collect();
+        let count = if rows.len() > MAX {
+            // Stable within each kind, with kinds ordered by first appearance.
+            rows.sort_by_key(|row| self.members.iter().position(|r| r.kind == row.kind));
+            (rows.len() + 2) / 5
+        } else {
+            1
+        };
+        (0..count)
+            .map(|i| {
+                let board = if count == 1 {
+                    room.to_owned()
+                } else {
+                    format!("{room}/g{}", i + 1)
+                };
+                let mut counts = HashMap::new();
+                let mut members = Vec::new();
+                for row in rows.iter().skip(i).step_by(count) {
+                    let n = counts.entry(&row.kind).or_insert(0);
+                    *n += 1;
+                    let id = if *n == 1 {
+                        row.kind.clone()
+                    } else {
+                        format!("{}-{n}", row.kind)
+                    };
+                    members.push(Member::new(
+                        &board,
+                        &id,
+                        turns,
+                        row.model.clone(),
+                        row.effort.clone(),
+                    ));
+                }
+                members.push(self.leader(&board, LEADER));
+                members
+            })
+            .collect()
+    }
+
+    pub fn plan(&self) -> Value {
+        let groups: Vec<_> = self
+            .groups("", 1)
+            .into_iter()
+            .map(|mut group| {
+                group.pop();
+                group.into_iter().map(|m| m.id).collect::<Vec<_>>()
+            })
+            .collect();
+        let members = groups.iter().map(Vec::len).sum::<usize>();
+        let grouped = groups.len() > 1;
+        json!({"ok":true,"grouped":grouped,"members":members,
+            "agents":members+groups.len()+usize::from(grouped),"groups":groups})
     }
 }
