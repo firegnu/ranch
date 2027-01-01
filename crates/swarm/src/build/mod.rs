@@ -34,13 +34,15 @@ enum State {
 struct Part {
     spec: plan::Spec,
     state: State,
+    #[serde(default)]
+    merged: bool,
     problem: Option<String>,
     returns: u8,
     worktree: Option<String>,
     branch: Option<String>,
     report: Option<String>,
-    waiting_for: Vec<String>,
-    waiting_since: Option<f64>,
+    #[serde(flatten)]
+    replies: Replies,
     reminded: bool,
 }
 
@@ -49,29 +51,63 @@ impl Part {
         Self {
             spec,
             state: Waiting,
+            merged: false,
             problem: None,
             returns: 0,
             worktree: None,
             branch: None,
             report: None,
-            waiting_for: vec![],
-            waiting_since: None,
+            replies: Replies::default(),
             reminded: false,
         }
     }
 
     fn set(&mut self, state: State, problem: Option<String>) {
         self.state = state;
+        self.merged |= state == Collected;
         self.problem = problem;
         if !matches!(state, Working | Stuck) {
-            self.waiting_for.clear();
-            self.waiting_since = None;
+            self.replies = Replies::default();
             self.reminded = false;
         }
     }
 
     fn settled(&self) -> bool {
         matches!(self.state, Collected | Stopped | Failed)
+    }
+
+    fn prior_version(&self, n: usize) -> Option<String> {
+        (self.merged && matches!(self.state, Stopped | Failed))
+            .then(|| format!("第 {n} 份没改好，结果分支里是退回前的那版"))
+    }
+
+    fn problem(&self, n: usize) -> Option<String> {
+        match (self.prior_version(n), &self.problem) {
+            (Some(note), Some(reason)) => Some(format!("{note}。{reason}")),
+            (note, _) => note.or_else(|| self.problem.clone()),
+        }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Replies {
+    waiting_for: Vec<String>,
+    waiting_since: Option<f64>,
+}
+
+impl Replies {
+    fn wait_for(&mut self, name: String) {
+        if !self.waiting_for.contains(&name) {
+            self.waiting_for.push(name);
+            self.waiting_since.get_or_insert_with(awake);
+        }
+    }
+
+    fn pending(&mut self, time: f64) -> bool {
+        if self.waiting_since.is_some_and(|t| time - t >= 600.) {
+            *self = Self::default();
+        }
+        !self.waiting_for.is_empty()
     }
 
     fn replied(&mut self, name: &str) -> bool {
@@ -95,10 +131,19 @@ pub(crate) struct Build {
     reviews: Vec<usize>,
     #[serde(default)]
     leader_reminders: u8,
+    #[serde(default)]
+    leader_wait: Replies,
     inbox: Vec<mail::Inbox>,
 }
 
 impl Build {
+    fn replies(&mut self, i: usize) -> &mut Replies {
+        match self.parts.get_mut(i) {
+            Some(p) => &mut p.replies,
+            None => &mut self.leader_wait,
+        }
+    }
+
     fn dependencies(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         self.parts[i]
             .spec
@@ -108,14 +153,20 @@ impl Build {
             .filter(|&j| self.parts[j].state != Collected)
     }
 
-    fn missing(&self) -> String {
-        self.parts
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.state != Collected)
-            .map(|(i, _)| (i + 1).to_string())
-            .collect::<Vec<_>>()
-            .join("、")
+    fn incomplete(&self, label: &str) -> String {
+        let mut missing = Vec::new();
+        let mut notes = Vec::new();
+        for (i, p) in self.parts.iter().enumerate() {
+            if let Some(note) = p.prior_version(i + 1) {
+                notes.push(note);
+            } else if p.state != Collected {
+                missing.push((i + 1).to_string());
+            }
+        }
+        if !missing.is_empty() {
+            notes.push(format!("{label}：{}", missing.join("、")));
+        }
+        notes.join("。")
     }
 
     fn collected(&self) -> usize {
@@ -155,11 +206,11 @@ impl Build {
                             .map(|j| r.members[j].id.clone())
                             .collect()
                     } else {
-                        p.waiting_for.clone()
+                        p.replies.waiting_for.clone()
                     };
                     json!({
                         "n":i+1,"title":p.spec.title,"files":p.spec.files,"after":p.spec.after,
-                        "member":r.members[i].id,"state":p.state,"problem":p.problem,"waiting_for":waiting,
+                        "member":r.members[i].id,"state":p.state,"problem":p.problem(i+1),"waiting_for":waiting,
                         "returns":p.returns,"worktree":p.worktree,"branch":p.branch,"report":p.report
                     })
                 })
@@ -176,6 +227,25 @@ impl Build {
 
     fn part(&self, n: &str) -> Result<usize> {
         self.index(n.parse().map_err(|_| usage("请写份号"))?)
+    }
+
+    fn check_scopes(&self, reopening: Option<usize>) -> Result<()> {
+        let active = |i: usize| !self.parts[i].settled() || reopening == Some(i);
+        let waits = plan::check(
+            &self.parts.iter().map(|p| &p.spec).collect::<Vec<_>>(),
+            active,
+        )?;
+        if let Some(i) = reopening
+            && let Some(j) = (0..self.parts.len()).find(|&j| active(j) && waits[j][i])
+        {
+            return Err(denied(&format!(
+                "第 {} 份依赖第 {} 份，等第 {} 份结束后才能退回",
+                j + 1,
+                i + 1,
+                j + 1
+            )));
+        }
+        Ok(())
     }
 
     fn remove_review(&mut self, i: usize) {
@@ -342,8 +412,8 @@ fn save(dir: &Path, r: &mut Room) -> Result<Value> {
 
 pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Value> {
     let input = match args {
-        ["done", "-"] | ["conclude"] | ["say", "-"] => io::read_to_string(io::stdin())?,
-        ["say", text] => text.to_string(),
+        ["done" | "say", "-"] | ["conclude"] => io::read_to_string(io::stdin())?,
+        ["done" | "say", text] => text.to_string(),
         _ => String::new(),
     };
     let _lock = board::write_lock(dir)?;
@@ -361,7 +431,7 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
     }
     match args {
         ["say", _] => return mail::say(dir, &mut r, i, input.trim()),
-        ["done", "-"] if !leader => {
+        ["done", _] if !leader => {
             if input.trim().is_empty() {
                 return Err(denied("请写做了什么、验证了什么、没做什么"));
             }
@@ -387,11 +457,9 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
                 return Err(denied("这一份已结束"));
             }
             b.parts[j].spec.files = files.iter().map(|s| s.to_string()).collect();
-            plan::check(&b.parts.iter().map(|p| &p.spec).collect::<Vec<_>>(), |i| {
-                !b.parts[i].settled()
-            })?;
+            b.check_scopes(None)?;
             if b.parts[j].state != Waiting {
-                b.parts[j].replied(board::LEADER);
+                b.parts[j].replies.replied(board::LEADER);
                 b.inbox[j].note(format!("你的文件范围已改为 {}", files.join("、")));
             }
         }
@@ -413,7 +481,9 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
         }
         ["back", n, why] if !why.trim().is_empty() => {
             let j = r.build().part(n)?;
-            if r.phase != Phase::Finishing || r.build().parts[j].state != Collected {
+            if r.build().parts[j].state == Collected {
+                r.build().check_scopes(Some(j))?;
+            } else {
                 r.build().review(j)?;
             }
             r.back(j, why);
@@ -449,11 +519,11 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
                     "结论最多 3000 字，请按顺序写齐做成了什么、怎么验证的、没做的和拿主意的、各份四节",
                 ));
             }
-            let missing = r.build().missing();
+            let missing = r.build().incomplete("未收进来的份");
             r.first.conclusion = Some(if missing.is_empty() {
                 input
             } else {
-                format!("未收进来的份：{missing}\n{input}")
+                format!("{missing}\n{input}")
             });
             r.end_build(dir, "done")?;
         }

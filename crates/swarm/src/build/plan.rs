@@ -65,7 +65,7 @@ pub(super) fn covers(scope: &str, path: &str) -> bool {
     scope == path || (scope.ends_with('/') && path.starts_with(scope))
 }
 
-pub(super) fn check(parts: &[&Spec], active: impl Fn(usize) -> bool) -> Result<()> {
+pub(super) fn check(parts: &[&Spec], active: impl Fn(usize) -> bool) -> Result<Vec<Vec<bool>>> {
     let mut waits = vec![vec![false; parts.len()]; parts.len()];
     for (i, s) in parts.iter().enumerate() {
         let n = i + 1;
@@ -138,5 +138,5 @@ pub(super) fn check(parts: &[&Spec], active: impl Fn(usize) -> bool) -> Result<(
             }
         }
     }
-    Ok(())
+    Ok(waits)
 }

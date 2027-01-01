@@ -180,3 +180,7 @@ paddock 是兼容新增，界面由它的 P5-274 接。旧版 ranch 列场时要
 - 审查后按主控决定只返工三处：组长有事且不等回答时每空闲一分钟重送一次，最多两次，成功执行分工命令后重新计数，仍不动或出错停下就标 `stuck` 并通知开场者一次；组长和写的人各从启动回执算，满 30 秒仍在 `starting` 就标 `needs_you` 并通知一次，恢复后清除提示。
 - `files` 查重叠时跳过已收、已停和失败的份，保留原份号与依赖，开场和 `--check` 仍查全部，其他审查意见未动。
 - 三处各先补一条测试，复现失败后修好；`cargo build -p ranch` 后 `cargo test -p ranch-swarm` 42 项全过，`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check`、`git diff --check` 通过，按要求未重跑全仓测试。
+
+- 复核后按主控决定只改五处，已收的份可以连续退回，每次重查直接、间接依赖和当前文件范围，返工没成就在结论首行、结束通知和 `problem` 单列退回前的版本，`collected` 仍只数最终收下的份。
+- 交活后原成员退出仍能收下，`done` 支持直接写说明和从标准输入读，组长点名等回话最多十分钟，收到回复或满十分钟再从头算空闲一分钟，已同步 CONTRACT、DESIGN、用法和开场提示，paddock 不用改。
+- 五处都先补测试复现再修，`cargo build -p ranch` 后 `cargo test -p ranch-swarm --no-fail-fast` 44 项全过，未遇到提过的 meeting 偶发失败，`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check`、`git diff --check` 通过，未重跑全仓测试。

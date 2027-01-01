@@ -213,6 +213,9 @@ impl Build {
         let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let elapsed = state["elapsed"].as_u64().unwrap() + seconds;
         state["started_tick"] = json!(state["started_tick"].as_f64().unwrap() - seconds as f64);
+        if let Some(t) = state["build"]["leader_wait"]["waiting_since"].as_f64() {
+            state["build"]["leader_wait"]["waiting_since"] = json!(t - seconds as f64);
+        }
         for member in state["members"].as_array_mut().unwrap() {
             for field in ["idle_since", "started_tick"] {
                 if let Some(t) = member[field].as_f64() {
@@ -262,8 +265,27 @@ fn leader_retries_the_current_job_and_alerts_the_opener_once_per_stall() {
     b.run("pi", &["done", "-"], REPORT, 0);
     fs::write(b.path("leader.state"), "idle").unwrap();
     b.until(|r| r["members"][3]["state"] == "thinking" && b.sent("leader").contains("take 1"));
+    b.lead(&["say", "@pi 跑了哪些测试？"]);
     b.leader_idle_minute();
-    b.until(|_| b.sent("leader").matches("take 1").count() == 2);
+    b.advance(30);
+    assert_eq!(b.sent("leader").matches("take 1").count(), 1);
+    b.run("pi", &["say", "@组长 跑过单测"], "", 0);
+    b.until(|r| r["members"][3]["state"] == "thinking" && b.sent("leader").contains("跑过单测"));
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|r| r["members"][3]["state"] == "waiting");
+    b.advance(30);
+    assert_eq!(b.sent("leader").matches("take 1").count(), 1);
+    b.advance(31);
+    b.until(|r| {
+        r["members"][3]["state"] == "thinking" && b.sent("leader").matches("take 1").count() == 2
+    });
+    b.lead(&["say", "@pi 还有其他检查吗？"]);
+    b.leader_idle_minute();
+    b.advance(540);
+    b.advance(30);
+    assert_eq!(b.sent("leader").matches("take 1").count(), 2);
+    b.advance(31);
+    b.until(|_| b.sent("leader").matches("take 1").count() == 3);
     b.lead(&["take", "1"]);
     for n in [2, 3] {
         b.run("", &["stop", &format!("{}/{n}", b.id)], "", 0);
@@ -348,6 +370,81 @@ fn files_can_reuse_settled_scopes_but_still_rejects_active_overlap() {
 }
 
 #[test]
+fn collected_parts_can_reopen_together_unless_dependent_or_overlapping() {
+    let mut b = Build::new();
+    b.open(
+        json!([
+            {"title":"甲","kind":"pi","files":["base"]},
+            {"title":"乙","kind":"codex","files":["b"],"after":[1]},
+            {"title":"丙","kind":"agy","files":["c"],"after":[2]},
+            {"title":"丁","kind":"omp","files":["d"]},
+            {"title":"戊","kind":"claude","files":["e"]}
+        ]),
+        0,
+    );
+    b.ready();
+    for (i, (actor, path)) in [
+        ("pi", "base"),
+        ("codex", "b"),
+        ("agy", "c"),
+        ("omp", "d"),
+        ("claude", "e"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = (i + 1).to_string();
+        b.until(|r| r["parts"][i]["state"] == "working");
+        if actor == "claude" {
+            b.lead(&["files", "5", "e", "d"]);
+        }
+        b.commit(&format!("out.{n}"), path, path);
+        b.run(actor, &["done", "-"], REPORT, 0);
+        b.lead(&["take", &n]);
+    }
+    b.lead(&["back", "3", "改丙"]);
+    b.lead(&["back", "4", "改丁"]);
+    for n in ["1", "2"] {
+        let denied = b.run("leader", &["back", n, "还有下游"], "", 4);
+        assert!(denied["message"].as_str().unwrap().contains("第 3 份"));
+    }
+    let clash = b.run("leader", &["back", "5", "改戊"], "", 2);
+    assert_eq!(clash["clash"], json!({"parts":[4,5],"files":["d"]}));
+    let r = b.run("", &["show"], "", 0);
+    assert_eq!(r["parts"][2]["state"], "working");
+    assert_eq!(r["parts"][3]["state"], "working");
+    assert_eq!(r["parts"][4]["returns"], 0);
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
+fn unfinished_revision_keeps_prior_merge_distinct_from_missing_parts() {
+    let b = Build::with_opener("working");
+    b.ready();
+    for n in [2, 3] {
+        b.run("", &["stop", &format!("{}/{n}", b.id)], "", 0);
+    }
+    b.commit("out.1", "base", "first");
+    b.run("pi", &["done", "-"], REPORT, 0);
+    b.lead(&["take", "1"]);
+    b.lead(&["back", "1", "还要改"]);
+    b.run("", &["stop", &format!("{}/1", b.id)], "", 0);
+    b.lead(&["conclude"]);
+    let s = b.until(|r| r["postman"] == "exited");
+    let warning = "第 1 份没改好，结果分支里是退回前的那版";
+    let first = s["conclusion"].as_str().unwrap().lines().next().unwrap();
+    assert!(first.contains(warning), "{first}");
+    assert!(first.contains("未收进来的份：2、3"));
+    assert!(s["parts"][0]["problem"].as_str().unwrap().contains(warning));
+    assert!(b.sent("main").contains(warning));
+    assert!(b.sent("main").contains("没成的份：2、3"));
+    assert_eq!(b.run("", &["ls"], "", 0)["swarms"][0]["collected"], 0);
+    assert_eq!(b.git("out", &["show", "HEAD:base"]), "first");
+    b.close();
+}
+
+#[test]
 fn dependents_start_together_from_collected_result() {
     let mut b = Build::new();
     let main = b.git("repo", &["rev-parse", "HEAD"]);
@@ -358,6 +455,9 @@ fn dependents_start_together_from_collected_result() {
     b.ready();
     b.commit("out.1", "base", "first");
     b.run("pi", &["done", "-"], REPORT, 0);
+    fs::remove_file(b.path("pi.instance")).unwrap();
+    let s = b.until(|s| s["members"][0]["state"] == "gone");
+    assert_eq!(s["parts"][0]["state"], "submitted");
     for name in ["codex.start", "codex-2.start", "out.2", "out.3"] {
         assert!(!b.path(name).exists());
     }
@@ -368,7 +468,11 @@ fn dependents_start_together_from_collected_result() {
     for (dir, name, actor) in [("out.2", "b", "codex"), ("out.3", "c", "codex-2")] {
         assert_eq!(b.git(dir, &["rev-parse", "HEAD"]), first);
         b.commit(dir, name, name);
-        b.run(actor, &["done", "-"], REPORT, 0);
+        b.run(actor, &["done", REPORT], "", 0);
+    }
+    let s = b.run("", &["show"], "", 0);
+    for part in s["parts"].as_array().unwrap() {
+        assert_eq!(part["report"], REPORT);
     }
     b.lead(&["take", "2"]);
     b.lead(&["take", "3"]);
@@ -406,6 +510,17 @@ fn reject_dirty_and_outside_changes_and_report_extra_repo_paths() {
     b.commit("out.1", "late", "x");
     let late = b.run("leader", &["take", "1"], "", 4);
     assert!(late["message"].as_str().unwrap().contains("late"));
+    fs::remove_file(b.path("pi.instance")).unwrap();
+    b.until(|r| r["members"][0]["state"] == "gone");
+    b.lead(&["back", "1", "交活后又改了范围外的文件"]);
+    let failed = b.run("", &["show"], "", 0);
+    assert_eq!(failed["parts"][0]["state"], "failed");
+    assert!(
+        failed["parts"][0]["problem"]
+            .as_str()
+            .unwrap()
+            .contains("原成员已退出")
+    );
     b.run("", &["stop"], "", 0);
     let end = b.until(|r| r["phase"] == "ended");
     assert_eq!(end["parts"][0]["returns"], 0);
