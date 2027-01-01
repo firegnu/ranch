@@ -62,7 +62,7 @@
 
 ## 还没派的草稿
 
-- swarm 后面几张（文件在 `docs/任务/`），顺序用户 2027-01-01 定：R91 追问 → R95 同一家能开几个 → R92 分工并行干活 → R93 验收和催活 → R87 swarm 技能 → 游戏 R88、R89；R90 先不排，用户说要再做。R91、R95、R92 都改 `crates/swarm`，前一件合并了后一件才动手。paddock 那边 P5-271 等 R91，P5-275 等 R95，P5-274 等 R92。
+- swarm 后面几张（文件在 `docs/任务/`），顺序用户 2027-01-01 定：R91 追问（已合并）→ R95 同一家能开几个 → R92 分工并行干活 → R93 验收和催活 → R87 swarm 技能 → 游戏 R88、R89；R90 先不排，用户说要再做。R91、R95、R92 都改 `crates/swarm`，前一件合并了后一件才动手。paddock 那边 P5-271 等 R91，P5-275 等 R95，P5-274 等 R92。
 - `docs/任务/R64-corral认出正在自动重试.md`：能看出 agent 正在自动重试；R63 已部署，做不做等用户定。
 - `docs/任务/R65-codex子代理发话算成主会话新输入.md`：用户切到 Codex 子代理里发话，会清掉主会话的出错原因；R63 已部署，做不做等用户定。
 - `docs/任务/R66-看标题认出codex子代理的批准框.md`：没关批准的 Codex，主会话停了、子代理的批准框还开着时，发话可能误点同意（老问题）；R63 已部署，做不做等用户定。
@@ -82,6 +82,7 @@
 - pony 没接插话（R57c 搁置）：有人用 `send --steer`（主控、终端、paddock 回复框）插进 pony 正在跟踪的一轮时，插话会刷新 `turn_started`，pony 可能把回复贴错线程、贴两遍或漏贴，旧的「打断」按钮可能报「已经开了新的一轮」不按。不会误按危险操作。canter 的插话（R57e）不开新轮、不刷新 `turn_started`，不受这条影响。
 - pony 答 canter（R58）：用 apply_patch 改文件的模型（canter `apply_patch_models`），改文件框在 Slack 上只给「拒绝」；canter 子 agent 的框照旧「回电脑处理」；Slack 真机验收不专门做（用户 11-11：先接入，实际用到有问题再修）。
 - 全套测试偶有 1 个失败、再跑就过：hook 协议测试等合成 agent 写参数文件超时（R17b 见过一次，没复现，原因未查明；最像 `protocol.rs` 的 `injected_hooks_use_the_namespace_entry_and_adapter_arguments_are_preserved`，R54 在它的等待处加了诊断，再失败时断言信息里有 status、read、pen.log，照这些查）。
+- `crates/corral/tests/protocol.rs` 的 `pi_send_prefers_a_matching_input_even_for_a_slash_prefix` 偶发失败（2027-01-01 R91 审查时见过一次，`confirmed` 是 `false`，当时另有 agent 在跑；接着全套重跑就过，原因没查明）。
 - `tests/kimi.rs` 的 `prompt_waits_for_the_editor_and_keeps_a_leading_dash`、`stop_waits_for_the_kimi_command_tree_and_leaves_unrelated_processes_alive` 偶发失败（12-26 各见过一次，都是机器忙时，单独跑 3 次都过）：测试等文件出现就读，可能读到还没写内容的空文件。
 - `corral history`（R61 审查第 3、4 条）：每次存档都要把 `.history` 里全部旧存档读一遍，存档特别多时 `ls` 清理和同名重开变慢（300 份、每份 1000 段时约 0.1 秒）；磁盘写满时会留下不会自动删的 `.tmp` 小文件。改法见 `docs/任务/R61-审查.md`。
 - agy 的已知限制见 DESIGN §7「接入 agy」。
