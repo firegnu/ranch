@@ -80,21 +80,37 @@ pub(crate) fn start(r: &Room, m: &Member) -> Result<Value> {
         Some((id, name)) => (id, Some(name)),
         None => (r.id.as_str(), (m.id == CHIEF).then_some("top")),
     };
+    launch(
+        m,
+        swarm,
+        &r.cwd,
+        &prompt,
+        group.map(|g| format!("group={g}")),
+    )
+}
+
+pub(crate) fn launch(
+    m: &Member,
+    swarm: &str,
+    cwd: &str,
+    prompt: &str,
+    label: Option<String>,
+) -> Result<Value> {
     let mut cmd = command(&[
         "start",
         &m.agent,
         "--cwd",
-        &r.cwd,
+        cwd,
         "--env",
         "CAIRN_DISABLE=1",
         "--label",
         &format!("swarm={swarm}"),
     ]);
-    if let Some(group) = group {
-        cmd.args(["--label", &format!("group={group}")]);
+    if let Some(label) = label {
+        cmd.args(["--label", &label]);
     }
     let out = cmd
-        .args(["--prompt", &prompt, "--"])
+        .args(["--prompt", prompt, "--"])
         .args(roster::argv(m)?)
         .output()?;
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
@@ -156,37 +172,53 @@ pub(crate) fn status(name: &str, instance: &str) -> Status {
 }
 
 pub(crate) fn checked_status(name: &str, instance: &str) -> Result<Status> {
+    inspect(name, instance).map(|(status, _, _)| status)
+}
+
+pub(crate) fn inspect(name: &str, instance: &str) -> Result<(Status, bool, Option<String>)> {
     let Some(data) = query(name)?.filter(|v| v["instance"] == instance) else {
-        return Ok(Status::Gone);
+        return Ok((Status::Gone, false, None));
     };
+    let steer = data["supports"]["steer"] == true;
+    let failure = data["failure"]["message"].as_str().map(String::from);
+    Ok((classify(&data), steer, failure))
+}
+
+fn classify(data: &Value) -> Status {
     if data["state"] == "exiting" {
-        return Ok(Status::Gone);
+        return Status::Gone;
     }
     if !data["failure"].is_null() {
-        return Ok(Status::Failed);
+        return Status::Failed;
     }
     if data["paused"] == true {
-        return Ok(Status::Needs("已被暂停"));
+        return Status::Needs("已被暂停");
     }
     if data["last_human_input"]
         .as_f64()
         .is_some_and(|t| now() - t < 30.)
     {
-        return Ok(Status::Needs("用户刚在窗口里输入过"));
+        return Status::Needs("用户刚在窗口里输入过");
     }
-    Ok(match data["state"].as_str() {
+    match data["state"].as_str() {
         Some("idle") => Status::Idle,
         Some("starting") => Status::Starting,
         Some("working") => Status::Busy,
         Some("blocked") => Status::Needs("卡在确认框上"),
         _ => Status::Unknown,
-    })
+    }
 }
 
 pub(crate) fn send(name: &str, text: &str) -> io::Result<Child> {
-    command(&["send", name, text, "--timeout", "1"])
-        .stdout(Stdio::null())
-        .spawn()
+    deliver(name, text, false)
+}
+
+pub(crate) fn deliver(name: &str, text: &str, steer: bool) -> io::Result<Child> {
+    let mut cmd = command(&["send", name, text, "--timeout", "1"]);
+    if steer {
+        cmd.arg("--steer");
+    }
+    cmd.stdout(Stdio::null()).spawn()
 }
 
 pub(crate) fn receipt(mut child: Child) -> Option<i32> {
@@ -203,10 +235,6 @@ pub(crate) fn receipt(mut child: Child) -> Option<i32> {
 }
 
 pub(crate) fn notify(r: &Room, round: usize) {
-    let Some(instance) = &r.opener_instance else {
-        return;
-    };
-    let until = awake() + 600.;
     let result = if round == 1 {
         "已结束".into()
     } else {
@@ -221,6 +249,14 @@ pub(crate) fn notify(r: &Room, round: usize) {
         "swarm {} {result}，请用 ranch swarm show {} 查看结果。",
         r.id, r.id
     );
+    notify_opener(r, &text);
+}
+
+pub(crate) fn notify_opener(r: &Room, text: &str) {
+    let Some(instance) = &r.opener_instance else {
+        return;
+    };
+    let until = awake() + 600.;
     while awake() < until {
         match status(&r.opened_by, instance) {
             Status::Gone => return,
@@ -228,7 +264,7 @@ pub(crate) fn notify(r: &Room, round: usize) {
                 if awake() >= until {
                     return;
                 }
-                let Ok(child) = send(&r.opened_by, &text) else {
+                let Ok(child) = send(&r.opened_by, text) else {
                     return;
                 };
                 if !matches!(receipt(child), Some(7 | 8 | 10)) {

@@ -66,7 +66,9 @@ fn main() {
     } else {
         r#"{"profile":"dev"}"#
     };
+    let failure = read("failure");
+    let failure = if failure.is_empty() { "null" } else { &failure };
     println!(
-        r#"{{"ok":true,"name":"{name}","instance":"{instance}","state":"{state}","child_sandbox":{sandbox}}}"#
+        r#"{{"ok":true,"name":"{name}","instance":"{instance}","state":"{state}","child_sandbox":{sandbox},"failure":{failure}}}"#
     );
 }

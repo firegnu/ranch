@@ -43,6 +43,9 @@ pub(crate) fn local(at: f64) -> libc::tm {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Phase {
+    Checking,
+    Building,
+    Finishing,
     Groups,
     Meeting,
     FirstRound,
@@ -57,6 +60,9 @@ pub(crate) enum Phase {
 impl Phase {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Checking => "组长核拆法",
+            Self::Building => "分工写代码",
+            Self::Finishing => "检查和写结论",
             Self::Groups => "各组讨论",
             Self::Meeting => "组长会",
             Self::FirstRound => "各说第一条",
@@ -85,6 +91,8 @@ pub(crate) struct Member {
     pub pending: bool,
     pub can_say: bool,
     pub idle_since: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_tick: Option<f64>,
     pub retry_at: f64,
     pub reviewed: bool,
 }
@@ -113,6 +121,7 @@ impl Member {
             pending: !leader,
             can_say: !leader,
             idle_since: None,
+            started_tick: None,
             retry_at: 0.,
             reviewed: false,
         }
@@ -191,7 +200,7 @@ pub(crate) struct Question {
     pub to: Option<String>,
     pub state: String,
     pub asked_at: f64,
-    pub expires_at: f64,
+    pub expires_at: Option<f64>,
     pub answer: Option<String>,
     pub answered_by: Option<String>,
     pub answered_at: Option<f64>,
@@ -233,6 +242,8 @@ impl Round {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Room {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<crate::build::Build>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_count: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -370,17 +381,24 @@ impl Room {
             out["last_n"] = json!(self.messages.len());
             out["draft"] = json!(self.draft);
         }
+        if let Some(build) = &self.build {
+            build.public(self, &mut out);
+        }
         out
     }
 
     pub fn summary(&self, postman: &str) -> Value {
         let current = self.current();
-        json!({"id":self.id,"topic":self.topic,"cwd":self.cwd,"task":self.task,
+        let mut out = json!({"id":self.id,"topic":self.topic,"cwd":self.cwd,"task":self.task,
             "phase":self.phase,"end_reason":self.end_reason(),
             "postman":postman,"started_at":self.first.started_at,"ended_at":current.ended_at,
             "round":current.number,"round_started_at":current.started_at,
             "members":self.members.iter().map(|m|&m.id).collect::<Vec<_>>(),
-            "has_conclusion":self.conclusion().is_some()})
+            "has_conclusion":self.conclusion().is_some()});
+        if let Some(build) = &self.build {
+            build.summary(&mut out);
+        }
+        out
     }
 }
 
@@ -434,6 +452,11 @@ impl Actor {
                 let room = read_state(&dir).map_err(|_| denied("本场尚未开好"))?;
                 if room.group_count.is_some() {
                     return crate::grouped::check(&dir, self, read);
+                }
+                if room.build.is_some()
+                    && (read != Some(dir.as_path()) || room.participant(self).is_none())
+                {
+                    return Err(denied("分工场成员只能查看本场和按分工干活"));
                 }
                 if room.participant(self).is_some() {
                     if read.is_none() {
@@ -541,7 +564,9 @@ fn failed_path(dir: &Path) -> PathBuf {
 }
 
 fn state_path(dir: &Path) -> PathBuf {
-    if is_overview(dir) {
+    if dir.join("build.json").is_file() {
+        dir.join("build.json")
+    } else if is_overview(dir) {
         dir.join("grouped.json")
     } else if dir != whole(dir) && failed_path(dir).is_file() {
         failed_path(dir)
@@ -561,7 +586,7 @@ pub(crate) fn list(root: &Path) -> Result<Vec<Room>> {
         for entry in fs::read_dir(root)? {
             let dir = entry?.path();
             if dir.file_name().and_then(|n| n.to_str()).is_some_and(valid)
-                && (dir.join("state.json").is_file() || is_grouped(&dir))
+                && state_path(&dir).is_file()
             {
                 rooms.push(read_state(&dir)?);
             }
@@ -581,7 +606,7 @@ pub(crate) fn valid_board(name: &str) -> bool {
 pub(crate) fn resolve(root: &Path, id: Option<&str>) -> Result<PathBuf> {
     if let Some(id) = id {
         let dir = root.join(id);
-        if valid(id) && (dir.join("state.json").is_file() || is_grouped(&dir)) {
+        if valid(id) && state_path(&dir).is_file() {
             return Ok(dir);
         }
         if let Some((parent, board)) = id.split_once('/')
@@ -620,7 +645,9 @@ pub(crate) fn load(dir: &Path) -> Result<Room> {
 }
 
 pub(crate) fn save(dir: &Path, r: &Room) -> Result<()> {
-    let path = if r.group_count.is_some() {
+    let path = if r.build.is_some() {
+        dir.join("build.json")
+    } else if r.group_count.is_some() {
         dir.join("grouped.json")
     } else {
         state_path(dir)
