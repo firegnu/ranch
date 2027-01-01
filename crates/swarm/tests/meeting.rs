@@ -232,6 +232,12 @@ fn consult_advisor_user_and_timeout() {
     let text = end["conclusion"].as_str().unwrap();
     assert!(text.lines().next().unwrap().contains("缺哪一页？"));
     assert!(text.ends_with(&report("还缺材料")));
+
+    h.run("", &["ask", &h.id, "再核对材料"], 0);
+    h.run("", &["answer", "2", "缺第三页"], 0);
+    assert_eq!(h.chief_turn()["questions"][1]["state"], "answered");
+    let end = h.finish("已补齐材料");
+    assert_eq!(end["conclusion"], report("已补齐材料"));
 }
 
 #[test]

@@ -122,7 +122,6 @@ pub(crate) fn answer(dir: &Path, who: &Actor, n: usize, text: &str) -> Result<Va
     let top = grouped::meeting(dir).ok_or_else(|| denied("组长会还没开始"))?;
     let mut r = board::load(&top)?;
     crate::writable(&top, &mut r)?;
-    let start = r.current().started_at;
     let q = r
         .questions
         .get_mut(n - 1)
@@ -141,7 +140,7 @@ pub(crate) fn answer(dir: &Path, who: &Actor, n: usize, text: &str) -> Result<Va
     if q.answer.is_some() {
         return Err(denied("这个问题已经答过"));
     }
-    if r.phase == Phase::Revising || q.asked_at < start {
+    if r.phase == Phase::Revising {
         return Err(denied("总组长已开始改定，不能再答"));
     }
     let waiting = q.state == "waiting";
@@ -239,7 +238,7 @@ pub(crate) fn wait(top: &Path, snapshot: &Room, wait: &Waiting) -> Result<()> {
         let q = r.questions.last_mut().unwrap();
         if status == Status::Gone {
             q.to = None;
-        } else if status == Status::Idle && !wait.sent {
+        } else if matches!(status, Status::Idle | Status::Failed) && !wait.sent {
             let id = r.id.strip_suffix("/top").unwrap();
             let text = format!(
                 "swarm {id} 总组长第 {} 问：{}\n缺材料请直接答，要拿主意请转问用户。用 ranch swarm answer {id} {} '回答'。回答不等于用户批准。",
