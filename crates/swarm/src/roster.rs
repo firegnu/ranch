@@ -276,7 +276,7 @@ impl Roster {
         for (i, row) in roster.members.iter().enumerate() {
             let who = format!("名单第 {} 项", i + 1);
             if row.count == 0 {
-                return Err(usage(&format!("{who} 的 count 必须大于 0")));
+                return Err(usage(&format!("{who}的数量必须大于 0")));
             }
             check_effort(&row.kind, row.effort.as_deref(), &who)?;
             total = total.saturating_add(row.count);

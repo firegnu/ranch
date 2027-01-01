@@ -6,6 +6,7 @@ use std::{io::Write, process::ExitCode};
 
 const USAGE: &str = "Usage:
   ranch deploy <VERSION> [--dry-run] [--yes]
+  ranch swarm guide
   ranch swarm start <题目> (--with <名单> | --roster <文件或 ->)
   ranch swarm kinds
   ranch swarm models <种类>
