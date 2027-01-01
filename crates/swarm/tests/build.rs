@@ -81,7 +81,10 @@ impl Build {
     fn run(&self, actor: &str, args: &[&str], input: &str, code: i32) -> Value {
         let exe = std::env::current_exe().unwrap();
         let mut cmd = self.command(&exe.parent().unwrap().parent().unwrap().join("ranch"));
-        if !actor.is_empty() {
+        if actor == "main" {
+            cmd.env("CORRAL_NAME", "lab/main")
+                .env("CORRAL_INSTANCE", "i-main");
+        } else if !actor.is_empty() {
             cmd.env("CORRAL_NAME", format!("swarm/{}/{actor}", self.id))
                 .env("CORRAL_INSTANCE", format!("i-{actor}"));
         }
@@ -181,6 +184,167 @@ impl Build {
         self.until(|r| r["postman"] != "running");
         self.run("", &["close", &self.id], "", 0)
     }
+
+    fn with_opener(leader_state: &str) -> Self {
+        let mut b = Self::new();
+        fs::write(b.path("leader.state"), leader_state).unwrap();
+        fs::write(b.path("main.instance"), "i-main").unwrap();
+        fs::write(b.path("main.state"), "idle").unwrap();
+        let r = b.run(
+            "main",
+            &["build", "-", "--task-file", "task.md", "--cwd", "out"],
+            &json!({"parts":split()}).to_string(),
+            0,
+        );
+        b.id = r["id"].as_str().unwrap().into();
+        b
+    }
+
+    fn sent(&self, actor: &str) -> String {
+        fs::read_to_string(self.path(&format!("{actor}.sent"))).unwrap_or_default()
+    }
+
+    // Move this fixture's awake-clock origins back, then wait for a postman tick.
+    fn advance(&self, seconds: u64) {
+        let dir = self.path(".ranch/swarm").join(&self.id);
+        let lock = fs::File::open(dir.join("write.lock")).unwrap();
+        lock.lock().unwrap();
+        let path = dir.join("build.json");
+        let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let elapsed = state["elapsed"].as_u64().unwrap() + seconds;
+        state["started_tick"] = json!(state["started_tick"].as_f64().unwrap() - seconds as f64);
+        for member in state["members"].as_array_mut().unwrap() {
+            for field in ["idle_since", "started_tick"] {
+                if let Some(t) = member[field].as_f64() {
+                    member[field] = json!(t - seconds as f64);
+                }
+            }
+        }
+        let tmp = tempfile::NamedTempFile::new_in(dir).unwrap();
+        serde_json::to_writer(tmp.as_file(), &state).unwrap();
+        tmp.persist(path).unwrap();
+        drop(lock);
+        self.until(|r| r["elapsed"].as_u64().unwrap() >= elapsed);
+    }
+
+    fn leader_idle_minute(&self) {
+        fs::write(self.path("leader.state"), "idle").unwrap();
+        self.until(|r| r["members"][3]["state"] == "waiting");
+        self.advance(61);
+    }
+}
+
+#[test]
+fn leader_retries_the_current_job_and_alerts_the_opener_once_per_stall() {
+    let b = Build::with_opener("working");
+    for n in 1..=2 {
+        b.leader_idle_minute();
+        b.until(|r| r["members"][3]["state"] == "thinking");
+        assert_eq!(b.sent("leader").matches("ranch swarm ready").count(), n);
+    }
+    b.leader_idle_minute();
+    b.until(|r| r["members"][3]["state"] == "stuck" && b.sent("main").contains("组长"));
+    fs::write(b.path("main.state"), "idle").unwrap();
+    b.advance(61);
+    assert_eq!(b.sent("main").lines().count(), 1);
+    assert_eq!(b.sent("leader").lines().count(), 2);
+    b.lead(&["say", "继续核对"]);
+    b.leader_idle_minute();
+    b.until(|_| b.sent("leader").matches("ranch swarm ready").count() == 3);
+    b.lead(&["consult", "要改范围吗？"]);
+    b.leader_idle_minute();
+    b.until(|_| b.sent("main").contains("要改范围吗"));
+    assert_eq!(b.sent("leader").lines().count(), 3);
+    b.run("", &["answer", "1", "不用"], "", 0);
+    b.until(|_| b.sent("leader").contains("不用"));
+    b.ready();
+    b.commit("out.1", "base", "first");
+    b.run("pi", &["done", "-"], REPORT, 0);
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|r| r["members"][3]["state"] == "thinking" && b.sent("leader").contains("take 1"));
+    b.leader_idle_minute();
+    b.until(|_| b.sent("leader").matches("take 1").count() == 2);
+    b.lead(&["take", "1"]);
+    for n in [2, 3] {
+        b.run("", &["stop", &format!("{}/{n}", b.id)], "", 0);
+    }
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|r| r["members"][3]["state"] == "thinking" && b.sent("leader").contains("conclude"));
+    b.leader_idle_minute();
+    b.until(|_| b.sent("leader").matches("conclude").count() == 2);
+    fs::write(b.path("main.state"), "idle").unwrap();
+    fs::write(b.path("leader.failure"), r#"{"message":"额度用完"}"#).unwrap();
+    b.until(|r| r["members"][3]["state"] == "stuck" && b.sent("main").contains("额度用完"));
+    fs::write(b.path("main.state"), "idle").unwrap();
+    b.advance(61);
+    assert_eq!(b.sent("main").matches("额度用完").count(), 1);
+    fs::remove_file(b.path("leader.failure")).unwrap();
+    b.until(|r| {
+        r["phase"] == "finishing"
+            && r["members"][3]["state"] == "thinking"
+            && r["members"][3]["problem"].is_null()
+    });
+    b.lead(&["conclude"]);
+    b.close();
+}
+
+#[test]
+fn starting_alerts_once_per_agent_from_its_own_launch() {
+    let b = Build::with_opener("starting");
+    let problem = "还没启动好，请检查信任框";
+    b.advance(31);
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["members"][3]["state"], "needs_you");
+    assert_eq!(s["members"][3]["problem"], problem);
+    b.until(|_| b.sent("main").contains("组长"));
+    fs::write(b.path("main.state"), "idle").unwrap();
+    b.advance(31);
+    fs::write(b.path("leader.state"), "working").unwrap();
+    fs::write(b.path("pi.state"), "starting").unwrap();
+    b.ready();
+    b.advance(2);
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["members"][3]["state"], "thinking");
+    assert!(s["members"][3]["problem"].is_null());
+    assert_eq!(s["members"][0]["state"], "thinking");
+    assert_eq!(b.sent("main").lines().count(), 1);
+    b.advance(30);
+    let s = b.until(|r| r["members"][0]["state"] == "needs_you" && b.sent("main").contains("pi"));
+    assert_eq!(s["members"][0]["problem"], problem);
+    fs::write(b.path("main.state"), "idle").unwrap();
+    b.advance(31);
+    fs::write(b.path("pi.state"), "working").unwrap();
+    b.until(|r| r["members"][0]["state"] == "thinking" && r["members"][0]["problem"].is_null());
+    assert_eq!(b.sent("main").matches(problem).count(), 2);
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
+fn files_can_reuse_settled_scopes_but_still_rejects_active_overlap() {
+    let mut b = Build::new();
+    let parts = json!([
+        {"title":"甲","kind":"pi","files":["base"]},
+        {"title":"乙","kind":"codex","files":["b"]},
+        {"title":"丙","kind":"agy","files":["c/"]},
+        {"title":"丁","kind":"omp","files":["d"]},
+        {"title":"戊","kind":"claude","files":["e"],"after":[1]}
+    ]);
+    b.open(parts, 0);
+    b.ready();
+    b.commit("out.1", "base", "first");
+    b.run("pi", &["done", "-"], REPORT, 0);
+    b.lead(&["take", "1"]);
+    b.run("", &["stop", &format!("{}/3", b.id)], "", 0);
+    fs::remove_file(b.path("omp.instance")).unwrap();
+    b.until(|r| r["parts"][3]["state"] == "failed" && r["parts"][4]["state"] == "working");
+    b.lead(&["files", "2", "b", "base", "c/file", "d"]);
+    let clash = b.run("leader", &["files", "2", "b", "e"], "", 2);
+    assert_eq!(clash["clash"], json!({"parts":[2,5],"files":["e"]}));
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["parts"][1]["files"], json!(["b", "base", "c/file", "d"]));
+    b.run("", &["stop"], "", 0);
+    b.close();
 }
 
 #[test]

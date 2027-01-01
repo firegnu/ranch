@@ -16,6 +16,7 @@ pub(super) enum Letter {
     Review(usize, u8),
     Finish,
     Reminder,
+    LeaderReminder,
     Question(usize),
 }
 
@@ -165,6 +166,16 @@ impl Letter {
             Self::Finish if r.phase == Phase::Finishing => {
                 Some("能收的都已收齐，请按任务在结果 worktree 统一检查。有问题用 back 退回对应份，否则用 ranch swarm conclude 交四节结论。".into())
             }
+            Self::LeaderReminder if r.members[to].idle_since.is_some_and(|t| awake() - t >= 60.) => {
+                match r.phase {
+                    Phase::Checking => Some("请继续核对拆法。对得上就用 ranch swarm ready 开工，拆错用 ranch swarm halt '原因' 报主控。".into()),
+                    Phase::Finishing => Self::Finish.text(r, to),
+                    _ => {
+                        let &i = b.reviews.first()?;
+                        Self::Review(i, b.parts[i].returns).text(r, to)
+                    }
+                }
+            }
             Self::Reminder if b.parts[to].state == Working && b.parts[to].waiting_for.is_empty() => {
                 Some("停下已有一分钟。请继续本份工作，提交后用 ranch swarm done - 交说明。".into())
             }
@@ -175,6 +186,32 @@ impl Letter {
             _ => None,
         }
     }
+}
+
+pub(super) fn leader_idle(r: &mut Room, i: usize) {
+    let m = &mut r.members[i];
+    let b = r.build.as_mut().unwrap();
+    let has_work = matches!(r.phase, Phase::Checking | Phase::Finishing) || !b.reviews.is_empty();
+    if !has_work || r.questions.iter().any(|q| q.answer.is_none()) {
+        m.idle_since = None;
+    } else {
+        let time = awake();
+        if time - *m.idle_since.get_or_insert(time) >= 60. {
+            if b.leader_reminders >= 2 {
+                if m.state != "stuck" {
+                    let why = "已提醒组长两次，组长仍未继续";
+                    m.problem("stuck", why);
+                    b.opener_note(format!("{why}，请检查。"));
+                }
+                return;
+            }
+            if b.inbox[i].letters.is_empty() {
+                b.inbox[i].push(Letter::LeaderReminder);
+            }
+        }
+    }
+    m.problem = None;
+    m.state = "waiting".into();
 }
 
 pub(super) fn remind(r: &mut Room, i: usize) {
@@ -238,9 +275,17 @@ pub(super) fn receipt(r: &mut Room, i: usize, code: Option<i32>) {
     }
     // A lost receipt (including exit 3) can mean the text was already entered.
     inbox.idle_only = false;
-    if matches!(inbox.letters.pop_front(), Some(Letter::Reminder)) && b.parts[i].state == Working {
-        b.parts[i].reminded = true;
-        r.members[i].idle_since = None;
+    match inbox.letters.pop_front() {
+        Some(Letter::Reminder) if b.parts[i].state == Working => {
+            b.parts[i].reminded = true;
+            r.members[i].idle_since = None;
+        }
+        // A successful command can race the receipt and has already reset the timer.
+        Some(Letter::LeaderReminder) if r.members[i].idle_since.take().is_some() => {
+            b.leader_reminders += 1;
+        }
+        Some(Letter::Review(..) | Letter::Finish) => r.members[i].idle_since = None,
+        _ => {}
     }
 }
 

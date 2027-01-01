@@ -93,6 +93,8 @@ pub(crate) struct Build {
     parts: Vec<Part>,
     merging: Option<git::Merge>,
     reviews: Vec<usize>,
+    #[serde(default)]
+    leader_reminders: u8,
     inbox: Vec<mail::Inbox>,
 }
 
@@ -198,6 +200,16 @@ impl Room {
     }
     fn build_mut(&mut self) -> &mut Build {
         self.build.as_mut().unwrap()
+    }
+
+    fn leader_acted(&mut self) {
+        self.build_mut().leader_reminders = 0;
+        let leader = self.members.last_mut().unwrap();
+        leader.idle_since = None;
+        if leader.state == "stuck" {
+            leader.state = "thinking".into();
+            leader.problem = None;
+        }
     }
 
     fn expired(&self) -> bool {
@@ -339,6 +351,11 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
     let i = r.participant(who).ok_or_else(|| denied("不是本场成员"))?;
     r.writable_build(dir)?;
     let leader = r.members[i].is_leader();
+    // Rejected commands discard this snapshot. Only take persists an
+    // intermediate state, so reset its counter after the merge attempt.
+    if leader && args[0] != "take" {
+        r.leader_acted();
+    }
     if !leader && matches!(r.build().parts[i].state, Stopped | Failed) {
         return Err(denied("这一份已停止或没成"));
     }
@@ -370,7 +387,9 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
                 return Err(denied("这一份已结束"));
             }
             b.parts[j].spec.files = files.iter().map(|s| s.to_string()).collect();
-            plan::check(&b.parts.iter().map(|p| &p.spec).collect::<Vec<_>>())?;
+            plan::check(&b.parts.iter().map(|p| &p.spec).collect::<Vec<_>>(), |i| {
+                !b.parts[i].settled()
+            })?;
             if b.parts[j].state != Waiting {
                 b.parts[j].replied(board::LEADER);
                 b.inbox[j].note(format!("你的文件范围已改为 {}", files.join("、")));
@@ -379,7 +398,9 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
         ["take", n] => {
             let j = r.build().part(n)?;
             r.build().review(j)?;
-            if let Some(why) = git::merge(dir, &mut r, j)? {
+            let conflict = git::merge(dir, &mut r, j)?;
+            r.leader_acted();
+            if let Some(why) = conflict {
                 r.back(j, &why);
                 let mut result = save(dir, &mut r)?;
                 result["message"] = json!(why);

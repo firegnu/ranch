@@ -91,6 +91,7 @@ pub(crate) fn open(root: &Path, who: Actor, args: &[&str]) -> Result<Value> {
             parts: parts.into_iter().map(Part::new).collect(),
             merging: None,
             reviews: vec![],
+            leader_reminders: 0,
             inbox: (0..=r.members.len())
                 .map(|_| mail::Inbox::default())
                 .collect(),
@@ -157,25 +158,28 @@ fn prompt(dir: &Path, r: &Room, i: usize) -> String {
     text
 }
 
-fn start(dir: &Path, r: &Room, i: usize) -> Result<Value> {
+fn start(dir: &Path, r: &Room, i: usize) -> Result<(Value, f64)> {
     let worker = r.build().parts.get(i);
     let cwd = worker.and_then(|p| p.worktree.as_deref()).unwrap_or(&r.cwd);
-    corral::launch(
+    let out = corral::launch(
         &r.members[i],
         &r.id,
         cwd,
         &prompt(dir, r, i),
         worker.map(|_| format!("part={}", i + 1)),
-    )
+    )?;
+    // Capture each receipt before waiting for slower starts in the same batch.
+    Ok((out, awake()))
 }
 
-fn register(r: &mut Room, i: usize, out: Value) -> Result<()> {
+fn register(r: &mut Room, i: usize, (out, started_tick): (Value, f64)) -> Result<()> {
     let m = &mut r.members[i];
     m.instance = out["instance"].as_str().unwrap().into();
     if !out["sandbox"].is_null() {
         return Err(denied("启动时继承了 child-sandbox"));
     }
     m.state = "thinking".into();
+    m.started_tick = Some(started_tick);
     Ok(())
 }
 
@@ -242,6 +246,26 @@ fn observe(r: &mut Room, i: usize, status: &Status, failure: Option<String>) {
         m.idle_since = None;
     }
     match status {
+        Status::Starting if m.started_tick.is_none_or(|t| awake() - t >= 30.) => {
+            let why = "还没启动好，请检查信任框";
+            m.problem("needs_you", why);
+            // Consume the timer once. Keep showing the problem while still starting.
+            if m.started_tick.take().is_some() {
+                let note = format!("{} {why}，请查看 {}。", m.id, m.agent);
+                r.build_mut().opener_note(note);
+            }
+            return;
+        }
+        Status::Idle if m.is_leader() => return mail::leader_idle(r, i),
+        Status::Failed if m.is_leader() => {
+            let why = failure.as_deref().unwrap_or("出错停下了");
+            if m.state != "stuck" || m.problem.as_deref() != Some(why) {
+                m.problem("stuck", why);
+                r.build_mut()
+                    .opener_note(format!("组长出错停下了，{why}，请检查。"));
+            }
+            return;
+        }
         Status::Gone => m.problem("gone", "已经退出或同名重开"),
         Status::Failed => m.problem("stuck", failure.as_deref().unwrap_or("出错停下了")),
         Status::Needs(why) => m.problem("needs_you", why),

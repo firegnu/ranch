@@ -91,6 +91,8 @@ pub(crate) struct Member {
     pub pending: bool,
     pub can_say: bool,
     pub idle_since: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_tick: Option<f64>,
     pub retry_at: f64,
     pub reviewed: bool,
 }
@@ -119,6 +121,7 @@ impl Member {
             pending: !leader,
             can_say: !leader,
             idle_since: None,
+            started_tick: None,
             retry_at: 0.,
             reviewed: false,
         }

@@ -52,7 +52,7 @@ pub(super) fn parse(path: &str) -> Result<(u32, Roster, Vec<Spec>)> {
             .map(|s| (s.kind.clone(), s.model.clone(), s.effort.clone()))
             .collect(),
     )?;
-    check(&parts.iter().collect::<Vec<_>>())?;
+    check(&parts.iter().collect::<Vec<_>>(), |_| true)?;
     Ok((input.minutes, roster, parts))
 }
 
@@ -65,7 +65,7 @@ pub(super) fn covers(scope: &str, path: &str) -> bool {
     scope == path || (scope.ends_with('/') && path.starts_with(scope))
 }
 
-pub(super) fn check(parts: &[&Spec]) -> Result<()> {
+pub(super) fn check(parts: &[&Spec], active: impl Fn(usize) -> bool) -> Result<()> {
     let mut waits = vec![vec![false; parts.len()]; parts.len()];
     for (i, s) in parts.iter().enumerate() {
         let n = i + 1;
@@ -113,7 +113,7 @@ pub(super) fn check(parts: &[&Spec]) -> Result<()> {
     }
     for (i, a) in parts.iter().enumerate() {
         for (j, b) in parts.iter().enumerate().skip(i + 1) {
-            if waits[i][j] || waits[j][i] {
+            if !active(i) || !active(j) || waits[i][j] || waits[j][i] {
                 continue;
             }
             let mut files = BTreeSet::new();
