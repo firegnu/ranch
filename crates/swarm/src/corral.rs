@@ -2,11 +2,11 @@
 use crate::{
     Error, Result,
     board::{LEADER, Member, Room, awake, now},
-    denied,
+    denied, roster,
 };
 use serde_json::Value;
 use std::{
-    io::{self, Read, Seek},
+    io,
     process::{Child, Command, Stdio},
     thread,
     time::Duration,
@@ -18,31 +18,18 @@ fn command(args: &[&str]) -> Command {
     c
 }
 
-// A stuck status query must not suspend the discussion deadline. Status can
-// include long questions, so don't wait for exit with a full pipe.
+// A stuck status query must not suspend the discussion deadline.
 fn query(name: &str) -> Result<Option<Value>> {
-    let mut out = tempfile::tempfile()?;
-    let mut child = command(&["status", name])
-        .stdout(out.try_clone()?)
-        .spawn()?;
-    let until = awake() + 3.;
-    let code = loop {
-        if let Some(status) = child.try_wait()? {
-            break status.code();
+    let (code, bytes) = crate::capture(&mut command(&["status", name]), 3).map_err(|e| {
+        if e.kind() == io::ErrorKind::TimedOut {
+            Error::new(1, "status", "查询 agent 状态超时")
+        } else {
+            e.into()
         }
-        if awake() >= until {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Error::new(1, "status", "查询 agent 状态超时"));
-        }
-        thread::sleep(Duration::from_millis(10));
-    };
+    })?;
     if code == Some(2) {
         return Ok(None);
     }
-    out.rewind()?;
-    let mut bytes = Vec::new();
-    out.read_to_end(&mut bytes)?;
     let data: Value = serde_json::from_slice(&bytes)?;
     if code != Some(0) || data["ok"] != true || data["instance"].as_str().is_none_or(str::is_empty)
     {
@@ -67,13 +54,6 @@ pub(crate) fn check_parent(r: &Room) -> Result<()> {
 }
 
 pub(crate) fn start(r: &Room, m: &Member) -> Result<Value> {
-    let argv: &[&str] = match m.id.as_str() {
-        "claude" | LEADER => &["claude", "--dangerously-skip-permissions"],
-        "codex" => &["codex", "--yolo", "--disable", "memories"],
-        "agy" => &["agy", "--dangerously-skip-permissions"],
-        "canter" => &["canter", "--yolo"],
-        _ => unreachable!(),
-    };
     let role = if m.id == LEADER {
         "你是组长，只协调，不提自己的方案、不站队。找矛盾、要证据、防跑题，最后写初稿和改定。现在不要看留言板，不留言，只回复准备好了就停，等邮差来叫。"
     } else {
@@ -102,7 +82,7 @@ pub(crate) fn start(r: &Room, m: &Member) -> Result<Value> {
         &prompt,
         "--",
     ])
-    .args(argv)
+    .args(roster::argv(m)?)
     .output()?;
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     if !out.status.success() || v["ok"] != true || v["instance"].as_str().is_none_or(str::is_empty)
@@ -214,8 +194,18 @@ pub(crate) fn notify(r: &Room, round: usize) {
         return;
     };
     let until = awake() + 600.;
+    let result = if round == 1 {
+        "已结束".into()
+    } else {
+        let followup = r.followups.iter().find(|f| f.number == round);
+        let mut result = format!("第 {round} 轮追问已结束");
+        if followup.is_some_and(|f| f.conclusion.is_none()) {
+            result.push_str("，这次没谈成，结论仍是上一份");
+        }
+        result
+    };
     let text = format!(
-        "swarm {} 第 {round} 轮已结束，请用 ranch swarm show {} 查看结果。",
+        "swarm {} {result}，请用 ranch swarm show {} 查看结果。",
         r.id, r.id
     );
     while awake() < until {

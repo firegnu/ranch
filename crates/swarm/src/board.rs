@@ -54,6 +54,8 @@ pub(crate) enum Phase {
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct Member {
     pub id: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub agent: String,
     pub instance: String,
     pub state: String,
@@ -69,11 +71,19 @@ pub(crate) struct Member {
 }
 
 impl Member {
-    pub fn new(room: &str, id: &str, turns: u32) -> Self {
+    pub fn new(
+        room: &str,
+        id: &str,
+        turns: u32,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Self {
         let leader = id == LEADER;
         let suffix = if leader { "leader" } else { id };
         Self {
             id: id.into(),
+            model,
+            effort,
             agent: format!("swarm/{room}/{suffix}"),
             instance: String::new(),
             state: if leader { "waiting" } else { "thinking" }.into(),
@@ -86,6 +96,17 @@ impl Member {
             idle_since: None,
             retry_at: 0.,
             reviewed: false,
+        }
+    }
+
+    pub fn kind(&self) -> &str {
+        if self.id == LEADER {
+            crate::roster::LEADER_KIND
+        } else {
+            self.id
+                .rsplit_once('-')
+                .filter(|(_, n)| n.parse::<usize>().is_ok())
+                .map_or(&self.id, |(kind, _)| kind)
         }
     }
 
@@ -117,6 +138,7 @@ impl Member {
 
     pub fn public(&self) -> Value {
         json!({"id":self.id,"role":self.role(),"agent":self.agent,"instance":self.instance,
+            "kind":self.kind(),"model":self.model,"effort":self.effort,
             "state":self.state,"problem":self.problem,"turns_left":self.turns_left})
     }
 }
