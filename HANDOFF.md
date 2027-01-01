@@ -101,3 +101,5 @@
 - omp 的 `edit`：设置里能换成别的写法（`patch`、`hashline`、`apply_patch` 等），`corral transcript` 只认旧写法和现在默认的写法（R77），别的可能缺文件名和行数，没实测。omp 升级后先用真的 omp 试一次改文件。
 - `corral transcript` 读 canter 要 `998b8eb` 或更新的 canter（`canter-session.json` 里有 `transcriptPath`），旧版开的报 `transcript_unreadable`，要重开；5090 和 gcp 上的 canter 还是旧版。用技能命令送的话只看得到后面的文字，技能名不在 canter 的约定里（12-27 问过 canter/main，还没回）。不认识或没打全的 `/` 命令会留在 canter 输入框里，之后送的话会接在后面。
 - omp 干活时用 `--steer` 送 `$` 命令（R76 审查）：仍误报 `not_delivered`；`!`、`/` 命令在写入前就被拒绝（`usage`），不受影响。
+- swarm 追问可能漏送用户插的话（用户 2027-01-01 说暂时先不修）：上一轮追问没谈成或被停掉时，用户那一轮插的话可能有人还没收到；再追问时 `postman.rs` 的 `ask` 把每个人的已读位置推到板尾，只另送上一份结论，那几句不会再送，留言板上原话还在。读代码看出来的，没复现，也没实际碰到过。`270101-4` 建议的改法：补送上次定稿以后、没谈成的轮次里用户和开场者的话，标明是历史补充。
+- swarm 各家自带的记忆没有都关（用户 2027-01-01 说暂时先不修）：开场只关了 cairn（`CAIRN_DISABLE=1`）和 Codex 的记忆。Claude Code 没关，`270101-5` 的 g1 组长就拿记忆当材料问过（g1 #7），别人查不到出处；agy、canter、pi、omp 开没开没查过。可能先入为主，好处坏处都没量过，要不要关没定。
