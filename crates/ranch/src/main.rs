@@ -8,14 +8,17 @@ const USAGE: &str = "Usage:
   ranch deploy <VERSION> [--dry-run] [--yes]
   ranch swarm guide
   ranch swarm plan (--with <名单> | --roster <文件或 ->)
-  ranch swarm start <题目> (--with <名单> | --roster <文件或 ->) [--advisor <corral 名字>]
+  ranch swarm start <题目> (--with <名单> | --roster <文件或 ->) [--advisor <corral 名字>]  （讨论要用户点名才开）
+  ranch swarm build <拆法.json 或 -> --task-file <任务文件> [--task <编号>] [--cwd <结果 worktree>]
+    分工写选了 swarm 的任务，用户放开执行后主控就可以开。
+  ranch swarm build --check <拆法.json 或 ->
   ranch swarm kinds
   ranch swarm models <种类>
   ranch swarm watch|show|stop|close [<场>]
   ranch swarm tell [<场>] <话>
   ranch swarm ask [<场>] <问题>  （开场的 agent 只在用户要求追问时用）
   ranch swarm ask <场>/g2 <问题>  （总组长让某组再谈）
-  ranch swarm consult <问题>  （总组长问主控或用户）
+  ranch swarm consult <问题>  （总组长问主控或用户，分工组长问开场者）
   ranch swarm answer [<场>] <编号> <回答>
   ranch swarm ls
   ranch swarm --help

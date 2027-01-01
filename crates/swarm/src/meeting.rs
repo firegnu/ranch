@@ -105,7 +105,7 @@ pub(crate) fn question(
         to,
         state: "waiting".into(),
         asked_at: at,
-        expires_at: at + WAIT_SECONDS,
+        expires_at: Some(at + WAIT_SECONDS),
         answer: None,
         answered_by: None,
         answered_at: None,

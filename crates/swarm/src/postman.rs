@@ -17,7 +17,9 @@ use std::{
 
 pub(crate) fn launch(command_name: &str, args: &[&str]) -> Result<Value> {
     // Read terminal input before setsid. The postman must not retain the caller's pipe or tty.
-    let stdin = if command_name == "__postman" && args.windows(2).any(|a| a == ["--roster", "-"]) {
+    let stdin = if (command_name == "__postman" && args.windows(2).any(|a| a == ["--roster", "-"]))
+        || (command_name == "__build" && args.first() == Some(&"-"))
+    {
         let mut file = tempfile::tempfile()?;
         io::copy(&mut io::stdin().lock(), &mut file)?;
         file.rewind()?;
@@ -55,6 +57,7 @@ pub(crate) fn launch(command_name: &str, args: &[&str]) -> Result<Value> {
 pub(crate) fn new_room(id: String, who: &Actor, options: &Options, members: Vec<Member>) -> Room {
     Room {
         id,
+        build: None,
         group_count: None,
         advisor: None,
         questions: Vec::new(),
@@ -135,6 +138,9 @@ pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
         return Err(denied("请用 ask 追问整场，不能直接追问某一组"));
     }
     let previous = board::read_state(dir)?;
+    if previous.build.is_some() {
+        return Err(denied("分工场不支持追问"));
+    }
     let role = who
         .role(&previous)
         .ok_or_else(|| denied("只有用户和开场的 agent 可以追问"))?;
@@ -429,7 +435,7 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
     }
 }
 
-fn mentions(text: &str, id: &str) -> bool {
+pub(crate) fn mentions(text: &str, id: &str) -> bool {
     text.split('@').skip(1).any(|s| {
         s.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
             .next()

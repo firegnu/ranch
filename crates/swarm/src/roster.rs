@@ -12,8 +12,8 @@ use std::{
     process::{Command, Stdio},
 };
 
-const MIN: usize = 2;
-const MAX: usize = 10;
+pub(crate) const MIN: usize = 2;
+pub(crate) const MAX: usize = 10;
 const GROUPED_MAX: usize = 30;
 pub(crate) const LEADER_KIND: &str = "claude";
 
@@ -110,7 +110,7 @@ pub(crate) fn kinds() -> Value {
     let kinds = KINDS.iter().map(|k| json!({
         "kind": k.name, "efforts": k.effort.map(|(_, levels)| levels), "model_list": k.list.is_some()
     })).collect::<Vec<_>>();
-    json!({"ok":true,"min":MIN,"max":MAX,"grouped_max":GROUPED_MAX,"advisor":true,"kinds":kinds})
+    json!({"ok":true,"min":MIN,"max":MAX,"grouped_max":GROUPED_MAX,"build_max":MAX,"advisor":true,"kinds":kinds})
 }
 
 pub(crate) fn models(name: &str) -> Result<Value> {
@@ -229,7 +229,7 @@ pub(crate) struct Roster {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-struct Leader {
+pub(crate) struct Leader {
     model: Option<String>,
     effort: Option<String>,
 }
@@ -273,8 +273,33 @@ impl Roster {
             }
             _ => return Err(usage("请用 --with 或 --roster 指定一份名单，二选一")),
         };
+        roster.validate()?;
+        Ok(roster)
+    }
+
+    pub(crate) fn workers(
+        leader: Leader,
+        members: Vec<(String, Option<String>, Option<String>)>,
+    ) -> Result<Self> {
+        let roster = Self {
+            leader,
+            members: members
+                .into_iter()
+                .map(|(kind, model, effort)| Row {
+                    kind,
+                    model,
+                    effort,
+                    count: 1,
+                })
+                .collect(),
+        };
+        roster.validate()?;
+        Ok(roster)
+    }
+
+    fn validate(&self) -> Result<()> {
         let mut total = 0usize;
-        for (i, row) in roster.members.iter().enumerate() {
+        for (i, row) in self.members.iter().enumerate() {
             let who = format!("名单第 {} 项", i + 1);
             if row.count == 0 {
                 return Err(usage(&format!("{who}的数量必须大于 0")));
@@ -287,8 +312,7 @@ impl Roster {
                 "参加者应有 {MIN} 到 {GROUPED_MAX} 人，名单里有 {total} 人"
             )));
         }
-        check_effort(LEADER_KIND, roster.leader.effort.as_deref(), "组长")?;
-        Ok(roster)
+        check_effort(LEADER_KIND, self.leader.effort.as_deref(), "组长")
     }
 
     fn short(names: &str) -> Result<Self> {

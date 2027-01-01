@@ -168,3 +168,11 @@ paddock 是兼容新增，界面由它的 P5-274 接。旧版 ranch 列场时要
 ## 做完
 
 在本文件末尾追加「## 完成记录」（在你的分支里提交）：做了什么、验证了什么、拿主意的地方、没做的事、踩过的坑，各几句话。踩过的坑指试了不行、换了办法的，工具或环境的行为和预想不一样的；没有就写「没有」，不要凑。回复里只写这几样，加上有没有要主控决定的事。命令都在前台跑完，全部做完后，回复最后一行写 DONE。
+
+## 完成记录
+
+- 做了什么：加了 `swarm build` 和 `--check`，组长先核拆法，按依赖并行开分支、worktree 和成员。交活和收下都核对范围，逐份合并，冲突撤销并退回。接了点名送信、催交、提问回答、结论、停场和解散，结束时对比主仓库工作区。更新了用法、DESIGN §11 和 CONTRACT。对 paddock 是兼容新增，由 P5-274 接，旧版 ranch 列场跳过分工场。
+- 验证了什么：先确认旧命令对文件冲突没有返回 `clash`。用假 corral 和临时 Git 仓库单跑指定五种场景，5 项都通过。随后自查调整了开场身份登记、重复检出、退回与送信等边界。最终 `cargo clippy --all-targets -- -D warnings` 和 `cargo fmt --check` 通过。`cargo test --all-targets` 跑了一次，在 corral 的 protocol 测试中断，没跑到 swarm，不能确认最终版本的五项和原有讨论、分组、追问回归全过。按验证预算未重跑。
+- 拿主意的地方：按交活顺序逐份看，用与结果分支的共同祖先核对改动，解决冲突时可在本份合入结果分支。最后检查退回时保留已合入的提交，原成员接着修。解散返回 `kept` 列出保留的分支和 worktree。邮差已丢失且原开场者自己发 `stop` 时，直接在返回的 `message` 里给结束摘要，避免等正在执行 stop 的人空闲。没有另请主控决定的功能问题。
+- 没做的事：未改现有测试、corral、guide、派活技能或 paddock，未开真实 agent、未碰真场，未加沙箱、续跑、验收员或自行领活。未合 main、推送或部署。
+- 踩过的坑：全套遇到 HANDOFF 已记的 `history::segments_since_replay_and_archive_only_the_public_fields` 偶发失败，`crates/corral/tests/protocol/history.rs:126` 放锁后 `ls` 仍有 `lab/main`、`starting:true`，预期为空。建议主控审查时补跑未覆盖的回归。

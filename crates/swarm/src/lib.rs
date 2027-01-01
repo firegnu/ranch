@@ -1,5 +1,6 @@
 //! The command-line discussion board. Only the postman polls corral.
 mod board;
+mod build;
 mod corral;
 mod grouped;
 mod meeting;
@@ -17,8 +18,13 @@ use std::{
     time::Duration,
 };
 
-const USAGE: &str = "用户点名才开。agent 可以建议，不能自己决定开场。
-各家免确认、不套沙箱。只看材料、不改文件只写在说明里，程序拦不住。
+const USAGE: &str = "讨论要用户点名才开。agent 可以建议，不能自己决定开讨论场。
+各家免确认、不套沙箱。讨论只看材料、不改文件，分工写只动各自范围，都靠提示约束，程序拦不住。
+ranch swarm build <拆法.json 或 -> --task-file <任务文件> [--task <编号>] [--cwd <结果 worktree>]
+  分工写选了 swarm 的任务，用户放开执行后主控就可以开。结果 worktree 由主控先建好。
+ranch swarm build --check <拆法.json 或 ->
+  组长用 ranch swarm ready、files <份> <路径…>、take <份>、back <份> <原因>、consult <问题>、halt <原因>、conclude。
+  写的人用 ranch swarm done - 从标准输入交说明。tell、stop 可以用 场号/2 指定一份。
 ranch swarm guide
 ranch swarm plan (--with <名单> | --roster <文件或 ->)
 ranch swarm start <题目> (--with claude:2,codex | --roster <文件或 ->) [--cwd <目录>] [--task <编号>] [--advisor <corral 名字>] [--turns 4] [--minutes 20]
@@ -126,6 +132,7 @@ fn execute(args: &[&str]) -> Result<Value> {
             return Ok(Value::Null);
         }
         ["kinds"] => return Ok(roster::kinds()),
+        ["build", "--check", path] => return build::preview(path),
         ["plan", "--with", names] => return Ok(roster::Roster::parse(Some(names), None)?.plan()),
         ["plan", "--roster", file] => return Ok(roster::Roster::parse(None, Some(file))?.plan()),
         ["plan", ..] => return Err(usage("请用 --with 或 --roster 指定一份名单，二选一")),
@@ -137,7 +144,26 @@ fn execute(args: &[&str]) -> Result<Value> {
         .ok_or_else(|| Error::new(1, "home", "找不到主目录"))?;
     let root = PathBuf::from(home).join(".ranch/swarm");
     let who = Actor::current()?;
+    // The task copy exists before corral start. An early leader command
+    // will wait on the write lock for its instance to be published.
+    if let [
+        "say" | "conclude" | "consult" | "ready" | "done" | "files" | "take" | "back" | "halt",
+        ..,
+    ] = args
+        && let Some(id) = who.room()
+        && root.join(id).join("task.md").is_file()
+    {
+        return build::participant(&root.join(id), &who, args);
+    }
     match args {
+        ["build" | "__build", rest @ ..] => {
+            who.check(&root, None)?;
+            if args[0] == "build" {
+                postman::launch("__build", rest)
+            } else {
+                build::open(&root, who, rest)
+            }
+        }
         ["start" | "__postman", rest @ ..] => {
             who.check(&root, None)?;
             if args[0] == "start" {
@@ -160,7 +186,11 @@ fn execute(args: &[&str]) -> Result<Value> {
             if answer.trim().is_empty() {
                 return Err(usage("请写回答"));
             }
-            meeting::answer(&select(&root, ids)?, &who, n, answer)
+            let dir = select(&root, ids)?;
+            if dir.join("build.json").is_file() {
+                return build::answer(&dir, &who, n, answer);
+            }
+            meeting::answer(&dir, &who, n, answer)
         }
         ["ask" | "__ask", rest @ ..] => {
             who.check(&root, None)?;
@@ -233,7 +263,7 @@ fn execute(args: &[&str]) -> Result<Value> {
                 (rest, "")
             };
             if let [id] = ids
-                && let Some((_, name)) = id.split_once('/')
+                && let Some((parent, name)) = id.split_once('/')
             {
                 if *op == "close" {
                     return Err(usage("只能整场解散"));
@@ -241,8 +271,17 @@ fn execute(args: &[&str]) -> Result<Value> {
                 if *op == "stop" && name == "top" {
                     return Err(usage("不能单独停止组长会，请停整场"));
                 }
+                if let Ok(n) = name.parse::<usize>() {
+                    let dir = board::resolve(&root, Some(parent))?;
+                    if dir.join("build.json").is_file() {
+                        return build::manage(&dir, &who, op, Some(n), text);
+                    }
+                }
             }
             let dir = select(&root, ids)?;
+            if dir.join("build.json").is_file() {
+                return build::manage(&dir, &who, op, None, text);
+            }
             if *op == "close" && board::is_overview(&dir) {
                 return grouped::close(&dir);
             }
@@ -552,7 +591,7 @@ fn watch(dir: &Path) -> Result<Value> {
                 .map_or(String::new(), |n| format!("（还剩 {n} 次）"));
             let line = match m.state.as_str() {
                 "thinking" => format!("… {} 正在想{left}", m.id),
-                "needs_you" => format!(
+                "needs_you" | "stuck" => format!(
                     "! {} {}，请去处理：corral attach {}",
                     m.id,
                     m.problem.as_deref().unwrap_or(""),
