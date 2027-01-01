@@ -153,7 +153,7 @@ fn prompt(dir: &Path, r: &Room, i: usize) -> String {
     if m.is_leader() {
         text.push_str(&format!("你是组长，管结果分支 {}，自己不写代码、不合分支。先对照任务和当前代码核拆法，小出入用 ranch swarm files <份> <全部路径…> 调整文件范围，拆错用 ranch swarm halt '原因' 停场报主控。对得上就用 ranch swarm ready 开工。拿不准用 ranch swarm consult '问题' 问开场者，整场最多 3 问。\n", b.branch));
         text.push_str("按交活顺序一次审一份，看说明和实际提交，ranch swarm take <份> 收下或 ranch swarm back <份> '原因' 退回，同一份含冲突最多退回两次。交活后原成员退出仍能收下，要退回时这份才算没成。等邮差通知，不轮询。@ 写的人等回话时先不催你，收到回话或满十分钟后从头算空闲一分钟。\n");
-        text.push_str("收齐后在结果 worktree 照任务跑一次全套检查，没收齐也检查收进来的部分。可以连续退回已收的份。直接、间接等它的份都须已结束，和未结束的份改同一文件须有先后。返工没成，结果分支里仍是退回前那版，见该份的 problem。最后用 ranch swarm conclude 从标准输入交结论，最多 3000 字，按顺序写四节。\n## 做成了什么\n## 怎么验证的\n## 没做的和拿主意的\n## 各份");
+        text.push_str("收齐后在结果 worktree 照任务跑一次全套检查，没收齐也检查收进来的部分。可以连续退回已收的份。直接、间接等它的份都须已结束。文件范围和未结束的份重叠时，即使原有先后，也要等对方结束再退。返工没成，结果分支里仍是退回前那版，见该份的 problem。最后用 ranch swarm conclude 从标准输入交结论，最多 3000 字，按顺序写四节。\n## 做成了什么\n## 怎么验证的\n## 没做的和拿主意的\n## 各份");
     } else {
         let p = &b.parts[i];
         text.push_str(&format!("你只做第 {} 份，在自己的分支 {} 只改 {:?}，不够用就 @组长 请他调整，遵守调整后的范围。只跑相关检查，全套由组长最后跑一次。提交后用 ranch swarm done '说明' 直接交活，或用 ranch swarm done - 从标准输入读说明，写做了什么、验证了什么、没做什么。交好就停，收到退回再改。",i+1,p.branch.as_ref().unwrap(),p.spec.files));

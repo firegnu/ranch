@@ -26,7 +26,7 @@ ranch swarm build --check <拆法.json 或 ->
   组长用 ranch swarm ready、files <份> <路径…>、take <份>、back <份> <原因>、consult <问题>、halt <原因>、conclude。
   写的人用 ranch swarm done '说明' 直接交活，或用 ranch swarm done - 从标准输入读说明。
   交活后原成员退出仍能 take，要退回时这份才算没成。组长 @ 写的人等回话，收到回复或满十分钟后从头算空闲一分钟。
-  可以连续 back 已收的份。直接、间接等它的份都须已结束，和未结束的份改同一文件须有先后。
+  可以连续 back 已收的份。直接、间接等它的份都须已结束。文件范围和未结束的份重叠时，即使原有先后，也要等对方结束再退。
   返工没成，结果分支保留退回前的版本，结论和结束通知会单列。tell、stop 可以用 场号/2 指定一份。
 ranch swarm guide
 ranch swarm plan (--with <名单> | --roster <文件或 ->)

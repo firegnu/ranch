@@ -52,7 +52,7 @@ pub(super) fn parse(path: &str) -> Result<(u32, Roster, Vec<Spec>)> {
             .map(|s| (s.kind.clone(), s.model.clone(), s.effort.clone()))
             .collect(),
     )?;
-    check(&parts.iter().collect::<Vec<_>>(), |_| true)?;
+    check(&parts.iter().collect::<Vec<_>>(), |_| true, None)?;
     Ok((input.minutes, roster, parts))
 }
 
@@ -65,7 +65,11 @@ pub(super) fn covers(scope: &str, path: &str) -> bool {
     scope == path || (scope.ends_with('/') && path.starts_with(scope))
 }
 
-pub(super) fn check(parts: &[&Spec], active: impl Fn(usize) -> bool) -> Result<Vec<Vec<bool>>> {
+pub(super) fn check(
+    parts: &[&Spec],
+    active: impl Fn(usize) -> bool,
+    reopening: Option<usize>,
+) -> Result<Vec<Vec<bool>>> {
     let mut waits = vec![vec![false; parts.len()]; parts.len()];
     for (i, s) in parts.iter().enumerate() {
         let n = i + 1;
@@ -113,9 +117,13 @@ pub(super) fn check(parts: &[&Spec], active: impl Fn(usize) -> bool) -> Result<V
     }
     for (i, a) in parts.iter().enumerate() {
         for (j, b) in parts.iter().enumerate().skip(i + 1) {
-            if !active(i) || !active(j) || waits[i][j] || waits[j][i] {
-                continue;
-            }
+            // A returned writer resumes immediately, bypassing the original start order.
+            let wait_for = match reopening {
+                Some(n) if n == i && active(j) => Some(j + 1),
+                Some(n) if n == j && active(i) => Some(i + 1),
+                None if active(i) && active(j) && !waits[i][j] && !waits[j][i] => None,
+                _ => continue,
+            };
             let mut files = BTreeSet::new();
             for x in &a.files {
                 for y in &b.files {
@@ -128,11 +136,15 @@ pub(super) fn check(parts: &[&Spec], active: impl Fn(usize) -> bool) -> Result<V
             }
             if !files.is_empty() {
                 let pair = [i + 1, j + 1];
-                let mut e = usage(&format!(
-                    "第 {} 份和第 {} 份没有先后，文件重叠：{files:?}",
-                    i + 1,
-                    j + 1
-                ));
+                let message = match wait_for {
+                    Some(n) => format!("双方都要改 {files:?}，请等第 {n} 份结束后再退回"),
+                    None => format!(
+                        "第 {} 份和第 {} 份没有先后，文件重叠：{files:?}",
+                        i + 1,
+                        j + 1
+                    ),
+                };
+                let mut e = usage(&message);
                 e.value["clash"] = json!({"parts":pair,"files":files});
                 return Err(e);
             }

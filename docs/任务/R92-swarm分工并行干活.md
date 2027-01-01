@@ -184,3 +184,4 @@ paddock 是兼容新增，界面由它的 P5-274 接。旧版 ranch 列场时要
 - 复核后按主控决定只改五处，已收的份可以连续退回，每次重查直接、间接依赖和当前文件范围，返工没成就在结论首行、结束通知和 `problem` 单列退回前的版本，`collected` 仍只数最终收下的份。
 - 交活后原成员退出仍能收下，`done` 支持直接写说明和从标准输入读，组长点名等回话最多十分钟，收到回复或满十分钟再从头算空闲一分钟，已同步 CONTRACT、DESIGN、用法和开场提示，paddock 不用改。
 - 五处都先补测试复现再修，`cargo build -p ranch` 后 `cargo test -p ranch-swarm --no-fail-fast` 44 项全过，未遇到提过的 meeting 偶发失败，`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check`、`git diff --check` 通过，未重跑全仓测试。
+- 按主控补充，退回已收的份时只要和未结束的份文件重叠就返回 `clash`，即使原有先后也要等对方结束再退，不计退回，开场、`--check` 和 `files` 规则不变，先在原测试复现再修，重新构建后分工场 10 项测试、Clippy、格式和差异检查均通过。

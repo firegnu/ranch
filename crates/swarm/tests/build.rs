@@ -375,7 +375,7 @@ fn collected_parts_can_reopen_together_unless_dependent_or_overlapping() {
     b.open(
         json!([
             {"title":"甲","kind":"pi","files":["base"]},
-            {"title":"乙","kind":"codex","files":["b"],"after":[1]},
+            {"title":"乙","kind":"codex","files":["base"],"after":[1]},
             {"title":"丙","kind":"agy","files":["c"],"after":[2]},
             {"title":"丁","kind":"omp","files":["d"]},
             {"title":"戊","kind":"claude","files":["e"]}
@@ -385,7 +385,7 @@ fn collected_parts_can_reopen_together_unless_dependent_or_overlapping() {
     b.ready();
     for (i, (actor, path)) in [
         ("pi", "base"),
-        ("codex", "b"),
+        ("codex", "base"),
         ("agy", "c"),
         ("omp", "d"),
         ("claude", "e"),
@@ -398,7 +398,7 @@ fn collected_parts_can_reopen_together_unless_dependent_or_overlapping() {
         if actor == "claude" {
             b.lead(&["files", "5", "e", "d"]);
         }
-        b.commit(&format!("out.{n}"), path, path);
+        b.commit(&format!("out.{n}"), path, actor);
         b.run(actor, &["done", "-"], REPORT, 0);
         b.lead(&["take", &n]);
     }
@@ -414,6 +414,16 @@ fn collected_parts_can_reopen_together_unless_dependent_or_overlapping() {
     assert_eq!(r["parts"][2]["state"], "working");
     assert_eq!(r["parts"][3]["state"], "working");
     assert_eq!(r["parts"][4]["returns"], 0);
+    b.run("", &["stop", &format!("{}/3", b.id)], "", 0);
+    b.lead(&["back", "1", "改甲"]);
+    let clash = b.run("leader", &["back", "2", "改乙"], "", 2);
+    assert_eq!(clash["clash"], json!({"parts":[1,2],"files":["base"]}));
+    assert!(clash["message"].as_str().unwrap().contains("等第 1 份结束"));
+    let r = b.run("", &["show"], "", 0);
+    assert_eq!(r["parts"][1]["state"], "collected");
+    assert_eq!(r["parts"][1]["returns"], 0);
+    b.run("", &["stop", &format!("{}/1", b.id)], "", 0);
+    b.lead(&["back", "2", "改乙"]);
     b.run("", &["stop"], "", 0);
     b.close();
 }

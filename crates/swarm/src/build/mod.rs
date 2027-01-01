@@ -230,10 +230,11 @@ impl Build {
     }
 
     fn check_scopes(&self, reopening: Option<usize>) -> Result<()> {
-        let active = |i: usize| !self.parts[i].settled() || reopening == Some(i);
+        let active = |i: usize| !self.parts[i].settled();
         let waits = plan::check(
             &self.parts.iter().map(|p| &p.spec).collect::<Vec<_>>(),
             active,
+            reopening,
         )?;
         if let Some(i) = reopening
             && let Some(j) = (0..self.parts.len()).find(|&j| active(j) && waits[j][i])
