@@ -8,7 +8,8 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/49da0c0`（2027-01-01，R97b，分组的场里总组长能让某一组再谈、能问主控或用户，整场能追问，加 `ranch swarm consult`、`answer` 和 `start --advisor`；只有 ranch 程序变了，技能没变，pony 没重启）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：先 `ranch swarm close` 解散分组的场，再跑 `~/.local/share/ranch/versions/49da0c0/bin/ranch deploy 1ee5e2c`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/7169b02`（2027-01-01，R92 + R92b，swarm 分工写代码：加 `ranch swarm build` 和 `--check`，`kinds` 多 `build_max`；派活技能加第 9 节，`ranch swarm guide` 补上分工写；只有 ranch 程序和派活技能变了，pony 没重启）。分工写还没用真的 agent 试过。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：先 `ranch swarm close` 解散分工和分组的场（旧版看不见分工的场），再跑 `~/.local/share/ranch/versions/7169b02/bin/ranch deploy 49da0c0`，派活技能会一起换回旧的，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `49da0c0`（2027-01-01，R97b，分组的场里总组长能让某一组再谈、能问主控或用户，整场能追问，加 `ranch swarm consult`、`answer` 和 `start --advisor`；只有 ranch 程序变了）。
 - 上一版 `1ee5e2c`（2027-01-01，R97，swarm 11 到 30 人自动分组、组长开会、交一份总结论，加 `ranch swarm plan`，`kinds` 多 `grouped_max`；只有 ranch 程序变了，技能没变，pony 没重启）。再往前退到 `870248e` 时，旧版看不见分组的场，也要先解散。
 - 再上一版 `870248e`（2027-01-01，R96，加 `ranch swarm guide` 说明什么题配什么人，`say --help` 不再被当成留言，`@codex-请看` 叫得到人；只有 ranch 程序变了，技能没变，pony 没重启）。
 - 再上一版 `8fd9b89`（2027-01-01，R95，swarm 开场名单能定种类、模型、强度、几个，pi、omp 能参加，加 `ranch swarm kinds`、`models`；只有 ranch 程序变了，技能没变，pony 没重启）。
@@ -67,7 +68,7 @@
 
 ## 还没派的草稿
 
-- swarm 后面几张（文件在 `docs/任务/`），顺序用户 2027-01-01 定（R91、R95、R96、R97、R97b 已装，分组的场真开过两场，都是 11 个人：`270101-5` 走通了，`270101-6` 往下再问、问用户、整场追问也都成了；问主控、过期后补答、总组长出错、30 个人没试过）（R92 分工写代码、R92b 派活技能讲分工写 2027-01-01 已合并，还没装；派活技能等 P5-274 能用了再重装）：R93 验收和催活 → R87 swarm 技能其余部分 → 游戏 R88、R89；R90 先不排，用户说要再做。都改 `crates/swarm`，前一件合并了后一件才动手。paddock 那边 P5-279、P5-279b 分组的界面已装，P5-274 等 R92。
+- swarm 后面几张（文件在 `docs/任务/`），顺序用户 2027-01-01 定（R91、R95、R96、R97、R97b 已装，分组的场真开过两场，都是 11 个人：`270101-5` 走通了，`270101-6` 往下再问、问用户、整场追问也都成了；问主控、过期后补答、总组长出错、30 个人没试过）（R92 分工写代码、R92b 派活技能讲分工写 2027-01-01 已装，派活技能也一起装了；paddock 的任务约定还没写拆法怎么写，主控照技能还不能用，等 P5-274）：R93 验收和催活 → R87 swarm 技能其余部分 → 游戏 R88、R89；R90 先不排，用户说要再做。都改 `crates/swarm`，前一件合并了后一件才动手。paddock 那边 P5-279、P5-279b 分组的界面已装，P5-274 等 R92。
 - `docs/任务/R64-corral认出正在自动重试.md`：能看出 agent 正在自动重试；R63 已部署，做不做等用户定。
 - `docs/任务/R65-codex子代理发话算成主会话新输入.md`：用户切到 Codex 子代理里发话，会清掉主会话的出错原因；R63 已部署，做不做等用户定。
 - `docs/任务/R66-看标题认出codex子代理的批准框.md`：没关批准的 Codex，主会话停了、子代理的批准框还开着时，发话可能误点同意（老问题）；R63 已部署，做不做等用户定。
