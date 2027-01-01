@@ -874,7 +874,8 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 | 命令 | 效果 |
 | --- | --- |
 | `ranch swarm guide` | 给主控看什么题配什么人。向标准输出原样印出内置的 Markdown 说明，退出码 0，不读用户目录、不联网。旧版没有这条命令，退出码 2（R96） |
-| `ranch swarm start "<题目>" --with claude:2,codex [--task <编号>]` | 按名单新开参加者，再开一个 Claude Code 组长。也可以用 `--roster <文件>` 代替 `--with <名单>`。开好就返回，邮差在后台主持讨论。中途开不起来则回收这次已开的 agent 并报错 |
+| `ranch swarm plan (--with <名单> \| --roster <文件或 ->)` | 只预览开场名单和分组，不开 agent（R97） |
+| `ranch swarm start "<题目>" --with claude:2,codex [--task <编号>]` | 也可以用 `--roster <文件>` 代替 `--with <名单>`。不分组时按名单新开参加者，再开一个 Claude Code 组长。开好就返回，邮差在后台主持讨论。中途开不起来则回收这次已开的 agent 并报错。超过 10 人自动分组，见下文 |
 | `ranch swarm kinds` | 列出参加者人数范围、种类、强度和能否查模型 |
 | `ranch swarm models <种类>` | 列出这一家可用的模型和各模型的强度 |
 | `ranch swarm watch [<场>]` | 实时看留言和状态。Ctrl-C 退出观看，讨论照常进行 |
@@ -899,7 +900,7 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 
 ### 开场名单、种类和模型（R95）
 
-参加者共 2 到 10 人，组长另算。`--with` 和 `--roster` 必须给一个，只能给一个。
+参加者共 2 到 30 人，组长和总组长另算。`--with` 和 `--roster` 必须给一个，只能给一个。
 
 - `--with claude:2,codex` 开两个 Claude Code、一个 Codex，模型和强度都用各家默认值。数量省略时是 1，同一种类只能写一次。写成 `--with claude:0` 时提示「名单第 1 项的数量必须大于 0」。
 - `--roster 名单.json` 读文件，`--roster -` 从标准输入读同样的 JSON。同一种类可以有几行，按顺序展开。`count` 省略时是 1。`leader` 可省略，只能写 `model`、`effort`。参加者和组长没写哪一项就不传那一项参数。模型名原样交给那一家，不查模型列表。
@@ -914,10 +915,10 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 
 上例按种类编号为 `claude`、`claude-2`、`claude-3`、`codex`。留言的 `from`、`show` 的成员 `id` 和 `ls` 的成员名单都用这些名字，corral 名字如 `swarm/261231-1/claude-2`。组长仍叫「组长」，corral 名字以 `/leader` 结尾。`@claude-2` 和 `@claude` 只叫对应的人，名字后可紧跟中文或标点。`@codex-请看`、`__@codex__` 都叫 `codex`，`@claude-2-请看` 只叫 `claude-2`（R96）。未知字段或种类、这一家不支持的强度、数量不是正整数或总人数越界，都报用法错误，退出码 2，一个 agent 都不开。
 
-`kinds` 返回如下。程序可按 `min`、`max` 限制总人数。`efforts` 是这一家可选的强度，`null` 表示不能单选强度。旧版 ranch 不支持 `kinds`，退出码 2，paddock 可退回原来的四家和 `--with` 写法。
+`kinds` 返回如下。`min`、`max` 是不分组的人数范围，支持分组的前端可用 `grouped_max` 作上限（R97）。没有这个字段就不支持分组。`efforts` 是这一家可选的强度，`null` 表示不能单选强度。旧版 ranch 不支持 `kinds`，退出码 2，paddock 可退回原来的四家和 `--with` 写法。
 
 ```json
-{"ok":true,"min":2,"max":10,"kinds":[
+{"ok":true,"min":2,"max":10,"grouped_max":30,"kinds":[
   {"kind":"claude","efforts":["low","medium","high","xhigh","max"],"model_list":false},
   {"kind":"codex","efforts":["low","medium","high","xhigh","max","ultra","persistent"],"model_list":false},
   {"kind":"agy","efforts":null,"model_list":true},
@@ -942,6 +943,53 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 | canter | `canter --yolo` | `--model` | 无 |
 | pi | `pi` | `--model`、`--thinking` | `pi --list-models` 的 `provider/model`，thinking 为 no 给 `[]`，yes 给 `null` |
 | omp | `omp --approval-mode yolo` | `--model`、`--thinking` | `omp models --json` 的 `selector` 和 `thinking`，后者为 `null` 时给 `[]` |
+
+### 分组讨论（R97）
+
+2 到 10 人照旧。`plan` 和 `start` 共用名单校验、分组和编号。11 到 30 人时，组数是人数除以 5 四舍五入。按种类首次出现的顺序把同种排在一起，同种内保留原顺序，从 g1 起轮流发给各组，每组 4 到 6 人。不能指定分组。每组同一种类从原名开始编号。每组另开一名 Claude Code 组长，整场另开一名 Claude Code 总组长，都用名单的 `leader` 模型和强度。
+
+`ranch swarm plan --with claude:3,codex:3,agy:2,pi:2,omp` 返回如下。也可传 `--roster <文件或 ->`。`members` 只数参加者，`agents` 包括所有组长、总组长。`groups` 只列各组参加者，不分组时也有一项，`grouped:false`，`agents` 比 `members` 多 1。
+
+```json
+{"ok":true,"grouped":true,"members":11,"agents":14,"groups":[
+ ["claude","claude-2","codex","agy","pi","omp"],
+ ["claude","codex","codex-2","agy","pi"]]}
+```
+
+分组时 `start` 开好总组长就返回整场总览。总组长开不起来则报错，不留场。各组在后台并行开，同组依次开。开不起来的成员标为 `failed`，其余人照常讨论。组长开不起来或参加者不到两人，该组 `failed`。各组谈同一题，独立留言、收场、过目和改定，`--minutes`、`--turns` 分别用于每组。
+
+所有组都结束后，至少两组谈成才开组长会。程序按组号贴出各组结论原文，原组长代表本组，不加自己的意见。总组长不属于任何组，不站队、不提方案。总组长先列分歧，没有就直接写【收场】。随后只谈分歧，一次叫一人，每位代表最多 3 条，最多谈 15 分钟，收尾最多再用 12 分钟。总组长写初稿，各组长过目，总组长改定，仍写四节，引用注明组号和留言编号（如 `g1 #3`）。代表不足两人时总组长直接用已有材料写。总组长没了，整场 `failed`，已交的各组结论仍可看。
+
+只谈成一组就直接用该组结论。一组都没谈成，整场 `failed`。有组没谈成时，程序在总结论第一行列出缺的组，如「未谈成的组：g2、g4」。开场者是 agent 时，只在整场结束后通知它一次。
+
+例如整场 `270102-1`，第一组 `270102-1/g1`，组长会 `270102-1/top`。省略场号时只数整场。组长会开始前，`meeting` 为 `null`。
+
+| 命令 | 整场 | 某组 | 组长会 |
+| --- | --- | --- | --- |
+| `show`、`watch` | 看总览 | 同原来一场 | 同原来一场 |
+| `tell` | 各组讨论时送到所有仍收插话的组，开会后送到组长会。返回整场 id 和首个收下插话的板上的 n | 只给本组 | 只给组长会 |
+| `stop` | 全停，不写总结论，保留已有各组结论 | 只停这一组，算没谈成 | 用法错误，退出码 2 |
+| `close` | 关闭所有原实例。开场途中可直接解散，等正在开的也关掉。讨论中仍要先 stop | 用法错误，退出码 2 | 用法错误，退出码 2 |
+| `ask` | 暂不支持分组追问，退出码 4 | 同左 | 同左 |
+
+整场 `start`、`show` 以有无 `groups` 区分是否分组。分组后没有顶层 `members`、`messages`、`last_n`、`draft`。其余公共字段与单场相同，`elapsed` 是整场用时，`phase` 依次为 `groups`（开场及各组讨论）、`meeting`（如有）、`ended`、`closed`。`end_reason` 仍用 `done`、`stopped`、`timeout`、`failed`。总结论看整场的 `conclusion`。
+
+`groups` 每组一项。`meeting` 开始后也是同一格式。下面省略其余成员，没开好的也给出 `agent`。有人需要处理看 `state:"needs_you"`，某组 `phase:"ended"` 且 `has_conclusion:false` 表示没谈成，原因见 `end_reason`。
+
+```json
+{"id":"270102-1/g1","phase":"discussing","end_reason":null,"postman":"running",
+ "started_at":1798790004.0,"ended_at":null,"last_n":7,"has_conclusion":false,
+ "members":[{"id":"claude","role":"member","kind":"claude","agent":"swarm/270102-1/g1/claude","state":"waiting","problem":null},
+            {"id":"组长","role":"leader","kind":"claude","agent":"swarm/270102-1/g1/leader","state":"thinking","problem":null}]}
+```
+
+各组和组长会的 `show` 字段和 `--after` 同单场，`id` 带后缀，`topic`、`cwd`、`task` 同整场。`state:"starting"` 表示待开或正在开，此时 `instance` 为空串。组长会里，程序贴的结论 `from` 是 `g1` 等，`role:"conclusion"`，不受 300 字限制。各组长在会上叫 `g1` 等，`role:"member"`，沿用本组组长的 `agent` 和 `instance`。总组长叫「总组长」，`role:"leader"`。
+
+首轮隔离照旧。组员只能看本组的留言和结论，参加组长会的组长在开会后还可看组长会，总组长只能看组长会。程序按名字和实例检查 `show`、`watch`，按所在的板接收 `say`、`conclude`，无需指定场号。
+
+`ls` 一整场一行，另给 `groups` 数字表示组数，`members` 如 `["g1/claude","g1/组长","g2/claude","g2/组长","总组长"]`（省略其余参加者）。corral 名字如 `swarm/270102-1/g1/claude`、`swarm/270102-1/g1/leader`、`swarm/270102-1/top/leader`，都有 `swarm=270102-1` 和 `group=g1` 或 `group=top` 标签。
+
+现有 paddock 仍按 `max` 开单场，无需改动。分组界面由 P5-279 接。**退回不支持分组的 ranch 前，先用新版将分组场逐一 `close`**。旧版 `ls` 会跳过这些场。
 
 ### 追问（R91）
 
@@ -1037,4 +1085,4 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
 - `ls` 返回 `{"ok":true,"swarms":[…]}`。每项有 `id`、`topic`、`cwd`、`task`、`phase`、`end_reason`、`postman`、`started_at`、`round`、`round_started_at`、`ended_at`、`members`（成员 id 数组，如 `["claude","codex","组长"]`）、`has_conclusion`（布尔值）。
 - 失败返回 `{"ok":false,"error":"<英文码>","message":"<中文一句话>"}`。退出码 2 表示用法不对，3 表示找不到这一场或有多场需要指定，4 表示不允许（身份不符、没轮到、太长、已结束、结论缺节、讨论中解散等），1 表示其他错误。
 
-`show`、`ls` 只读 swarm 的文件，不查询 corral，不阻塞写留言。成员状态由邮差更新，可每秒轮询。以后只加字段和取值，不改已有的。对 paddock 是兼容新增，现有调用无需改动。`corral ls` 会多出 `swarm/<场>/…`，只带 `swarm=<场>` 标签，不带 `role=controller` 和 `task=`。
+`show`、`ls` 只读 swarm 的文件，不查询 corral，不阻塞写留言。成员状态由邮差更新，可每秒轮询。以后只加字段和取值，不改已有的。对 paddock 是兼容新增，现有调用无需改动。`corral ls` 会多出 `swarm/<场>/…`，带 `swarm=<场>` 标签，分组场还带 `group`，不带 `role=controller` 和 `task=`。

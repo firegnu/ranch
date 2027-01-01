@@ -11,6 +11,7 @@ use std::{
 };
 
 pub(crate) const LEADER: &str = "组长";
+pub(crate) const CHIEF: &str = "总组长";
 
 pub(crate) fn now() -> f64 {
     SystemTime::now()
@@ -42,6 +43,8 @@ pub(crate) fn local(at: f64) -> libc::tm {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Phase {
+    Groups,
+    Meeting,
     FirstRound,
     Discussing,
     Concluding,
@@ -49,6 +52,22 @@ pub(crate) enum Phase {
     Revising,
     Ended,
     Closed,
+}
+
+impl Phase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Groups => "各组讨论",
+            Self::Meeting => "组长会",
+            Self::FirstRound => "各说第一条",
+            Self::Discussing => "讨论中",
+            Self::Concluding => "组长写初稿",
+            Self::Reviewing => "各家过目",
+            Self::Revising => "组长改定",
+            Self::Ended => "已结束",
+            Self::Closed => "已解散",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -78,7 +97,7 @@ impl Member {
         model: Option<String>,
         effort: Option<String>,
     ) -> Self {
-        let leader = id == LEADER;
+        let leader = matches!(id, LEADER | CHIEF);
         let suffix = if leader { "leader" } else { id };
         Self {
             id: id.into(),
@@ -100,7 +119,7 @@ impl Member {
     }
 
     pub fn kind(&self) -> &str {
-        if self.id == LEADER {
+        if self.agent.ends_with("/leader") {
             crate::roster::LEADER_KIND
         } else {
             self.id
@@ -111,11 +130,11 @@ impl Member {
     }
 
     pub fn role(&self) -> &'static str {
-        if self.id == LEADER {
-            "leader"
-        } else {
-            "member"
-        }
+        if self.is_leader() { "leader" } else { "member" }
+    }
+
+    pub fn is_leader(&self) -> bool {
+        matches!(self.id.as_str(), LEADER | CHIEF)
     }
 
     pub fn active(&self) -> bool {
@@ -194,6 +213,8 @@ impl Round {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Room {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_count: Option<usize>,
     pub topic: String,
     pub cwd: String,
     pub task: Option<String>,
@@ -228,6 +249,10 @@ pub(crate) struct Room {
 }
 
 impl Room {
+    pub fn is_meeting(&self) -> bool {
+        self.id.ends_with("/top")
+    }
+
     pub fn current(&self) -> &Round {
         self.followups.last().unwrap_or(&self.first)
     }
@@ -264,7 +289,9 @@ impl Room {
         for m in &mut self.members {
             m.pending = false;
             m.can_say = false;
-            if m.state == "thinking" {
+            if m.state == "starting" {
+                m.problem("failed", "开场已停止");
+            } else if m.state == "thinking" {
                 m.state = "waiting".into();
             }
         }
@@ -288,14 +315,18 @@ impl Room {
         let rounds: Vec<_> = std::iter::once(&self.first)
             .chain(&self.followups)
             .collect();
-        json!({"ok":true,"id":self.id,"topic":self.topic,"cwd":self.cwd,"task":self.task,
+        let mut out = json!({"ok":true,"id":self.id,"topic":self.topic,"cwd":self.cwd,"task":self.task,
             "phase":self.phase,"end_reason":self.end_reason(),"postman":postman,
             "opened_by":self.opened_by,"started_at":self.first.started_at,"ended_at":current.ended_at,
             "round":current.number,"round_started_at":current.started_at,"rounds":rounds,
-            "elapsed":self.elapsed,"minutes":self.minutes,"turns":self.turns,
-            "members":self.members.iter().map(Member::public).collect::<Vec<_>>(),
-            "messages":self.messages.get(after..).unwrap_or_default(),"last_n":self.messages.len(),
-            "draft":self.draft,"conclusion":self.conclusion()})
+            "elapsed":self.elapsed,"minutes":self.minutes,"turns":self.turns,"conclusion":self.conclusion()});
+        if self.group_count.is_none() {
+            out["members"] = Value::Array(self.members.iter().map(Member::public).collect());
+            out["messages"] = json!(self.messages.get(after..).unwrap_or_default());
+            out["last_n"] = json!(self.messages.len());
+            out["draft"] = json!(self.draft);
+        }
+        out
     }
 
     pub fn summary(&self, postman: &str) -> Value {
@@ -351,18 +382,24 @@ impl Actor {
             .filter(|id| valid(id))
     }
 
-    pub fn check(&self, root: &Path, read: bool) -> Result<()> {
+    pub fn check(&self, root: &Path, read: Option<&Path>) -> Result<()> {
         if let Some(id) = self.room() {
             let dir = root.join(id);
             if dir.is_dir() {
                 // During startup a participant may run before the roster is published.
                 let room = read_state(&dir).map_err(|_| denied("本场尚未开好"))?;
+                if room.group_count.is_some() {
+                    return crate::grouped::check(&dir, self, read);
+                }
                 if room.participant(self).is_some() {
-                    if !read {
+                    if read.is_none() {
                         return Err(denied("参加者不能开场、插话、追问、叫停或解散"));
                     }
                     if room.phase == Phase::FirstRound {
                         return Err(denied("第一轮还没说完，暂时不能看留言板"));
+                    }
+                    if read.is_some_and(is_grouped) {
+                        return Err(denied("不能旁观分组讨论"));
                     }
                 }
             }
@@ -413,8 +450,32 @@ pub(crate) fn lock(dir: &Path, name: &str) -> Result<File> {
     Ok(f)
 }
 
+// All boards in one swarm share the stop / delivery boundary.
+fn whole(dir: &Path) -> &Path {
+    if dir.file_name().and_then(|s| s.to_str()).is_some_and(valid) {
+        dir
+    } else {
+        dir.parent().unwrap()
+    }
+}
+
+pub(crate) fn is_grouped(dir: &Path) -> bool {
+    is_overview(whole(dir))
+}
+
+pub(crate) fn is_overview(dir: &Path) -> bool {
+    dir.join("grouped.json").is_file()
+}
+
+pub(crate) fn write_lock(dir: &Path) -> Result<File> {
+    lock(whole(dir), "write.lock")
+}
+
 pub(crate) fn postman(dir: &Path, r: &Room) -> Result<&'static str> {
-    let file = File::open(dir.join(r.current().lock_name()))?;
+    if r.done() && r.id.contains('/') {
+        return Ok("exited");
+    }
+    let file = File::open(whole(dir).join(r.current().lock_name()))?;
     match file.try_lock_shared() {
         Ok(()) if file.metadata()?.len() > 0 => Ok("exited"),
         Ok(()) => Ok("lost"),
@@ -424,7 +485,12 @@ pub(crate) fn postman(dir: &Path, r: &Room) -> Result<&'static str> {
 }
 
 pub(crate) fn read_state(dir: &Path) -> Result<Room> {
-    let bytes = fs::read(dir.join("state.json"))?;
+    let path = dir.join("grouped.json");
+    let bytes = fs::read(if path.is_file() {
+        path
+    } else {
+        dir.join("state.json")
+    })?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 
@@ -434,7 +500,7 @@ pub(crate) fn list(root: &Path) -> Result<Vec<Room>> {
         for entry in fs::read_dir(root)? {
             let dir = entry?.path();
             if dir.file_name().and_then(|n| n.to_str()).is_some_and(valid)
-                && dir.join("state.json").is_file()
+                && (dir.join("state.json").is_file() || is_grouped(&dir))
             {
                 rooms.push(read_state(&dir)?);
             }
@@ -444,10 +510,30 @@ pub(crate) fn list(root: &Path) -> Result<Vec<Room>> {
     Ok(rooms)
 }
 
+pub(crate) fn valid_board(name: &str) -> bool {
+    name == "top"
+        || name
+            .strip_prefix('g')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+}
+
 pub(crate) fn resolve(root: &Path, id: Option<&str>) -> Result<PathBuf> {
     if let Some(id) = id {
-        if valid(id) && root.join(id).join("state.json").is_file() {
-            return Ok(root.join(id));
+        let dir = root.join(id);
+        if valid(id) && (dir.join("state.json").is_file() || is_grouped(&dir)) {
+            return Ok(dir);
+        }
+        if let Some((parent, board)) = id.split_once('/')
+            && valid(parent)
+            && valid_board(board)
+            && is_grouped(&dir)
+        {
+            if dir.join("state.json").is_file() {
+                return Ok(dir);
+            }
+            if board == "top" {
+                return Err(denied("组长会尚未开始"));
+            }
         }
         return Err(missing("找不到这一场"));
     }
@@ -475,11 +561,22 @@ pub(crate) fn load(dir: &Path) -> Result<Room> {
 pub(crate) fn save(dir: &Path, r: &Room) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(&serde_json::to_vec(r)?)?;
-    tmp.persist(dir.join("state.json")).map_err(|e| e.error)?;
+    let name = if r.group_count.is_some() {
+        "grouped.json"
+    } else {
+        "state.json"
+    };
+    tmp.persist(dir.join(name)).map_err(|e| e.error)?;
     Ok(())
 }
 
 pub(crate) fn append(dir: &Path, r: &mut Room, message: Message) -> Result<Value> {
+    write_message(dir, r, message)?;
+    save(dir, r)?;
+    Ok(json!({"ok":true,"id":r.id,"n":r.messages.len()}))
+}
+
+pub(crate) fn write_message(dir: &Path, r: &mut Room, message: Message) -> Result<()> {
     let mut line = serde_json::to_vec(&message)?;
     line.push(b'\n');
     let mut board = File::options()
@@ -493,7 +590,6 @@ pub(crate) fn append(dir: &Path, r: &mut Room, message: Message) -> Result<Value
     }
     board.write_all(&line)?;
     r.board_bytes += line.len() as u64;
-    save(dir, r)?;
     r.messages.push(message);
-    Ok(json!({"ok":true,"id":r.id,"n":r.messages.len()}))
+    Ok(())
 }

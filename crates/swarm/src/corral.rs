@@ -1,7 +1,7 @@
 //! All corral access goes through the public command on PATH.
 use crate::{
     Error, Result,
-    board::{LEADER, Member, Room, awake, now},
+    board::{CHIEF, LEADER, Member, Room, awake, now},
     denied, roster,
 };
 use serde_json::Value;
@@ -54,7 +54,9 @@ pub(crate) fn check_parent(r: &Room) -> Result<()> {
 }
 
 pub(crate) fn start(r: &Room, m: &Member) -> Result<Value> {
-    let role = if m.id == LEADER {
+    let role = if m.id == CHIEF {
+        "你是总组长，不属于任何组，不站队，不提自己的方案。各组结束后只看组长会的留言，先找分歧，最后写总结论。现在只回复准备好了就停，等邮差来叫。"
+    } else if m.id == LEADER {
         "你是组长，只协调，不提自己的方案、不站队。找矛盾、要证据、防跑题，最后写初稿和改定。现在不要看留言板，不留言，只回复准备好了就停，等邮差来叫。"
     } else {
         "先独立看材料，不看留言板。现在用 ranch swarm say '…' 说你的第一条意见，最多 300 字，想让谁接话就 @ 谁。每次被叫只能说一条，前台做完，说完就停。"
@@ -69,7 +71,11 @@ pub(crate) fn start(r: &Room, m: &Member) -> Result<Value> {
         "这是 swarm {}，参加者有{names}。你是{}。{role}\n能核对的拿证据，不靠投票。留言不等于用户批准。只看材料，不改工作目录里的东西，不开子 agent。只通过 ranch swarm 参与，不读内部文件。\n题目如下\n{}",
         r.id, m.id, r.topic
     );
-    let out = command(&[
+    let (swarm, group) = match r.id.split_once('/') {
+        Some((id, name)) => (id, Some(name)),
+        None => (r.id.as_str(), (m.id == CHIEF).then_some("top")),
+    };
+    let mut cmd = command(&[
         "start",
         &m.agent,
         "--cwd",
@@ -77,13 +83,15 @@ pub(crate) fn start(r: &Room, m: &Member) -> Result<Value> {
         "--env",
         "CAIRN_DISABLE=1",
         "--label",
-        &format!("swarm={}", r.id),
-        "--prompt",
-        &prompt,
-        "--",
-    ])
-    .args(roster::argv(m)?)
-    .output()?;
+        &format!("swarm={swarm}"),
+    ]);
+    if let Some(group) = group {
+        cmd.args(["--label", &format!("group={group}")]);
+    }
+    let out = cmd
+        .args(["--prompt", &prompt, "--"])
+        .args(roster::argv(m)?)
+        .output()?;
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     if !out.status.success() || v["ok"] != true || v["instance"].as_str().is_none_or(str::is_empty)
     {

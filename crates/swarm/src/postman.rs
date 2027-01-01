@@ -1,8 +1,8 @@
 use crate::{
     Actor, Error, Options, Result,
-    board::{self, LEADER, Member, Phase, Room, Round, awake},
+    board::{self, CHIEF, Member, Phase, Room, Round, awake},
     corral::{self, Status},
-    denied,
+    denied, grouped,
 };
 use serde_json::Value;
 use std::{
@@ -52,18 +52,17 @@ pub(crate) fn launch(command_name: &str, args: &[&str]) -> Result<Value> {
     Ok(value)
 }
 
-pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
-    let (id, dir) = board::create(root)?;
-    let members = options.roster.members(&id, options.turns);
-    let mut room = Room {
+pub(crate) fn new_room(id: String, who: &Actor, options: &Options, members: Vec<Member>) -> Room {
+    Room {
         id,
-        topic: options.topic,
-        cwd: options.cwd,
-        task: options.task,
+        group_count: None,
+        topic: options.topic.clone(),
+        cwd: options.cwd.clone(),
+        task: options.task.clone(),
         minutes: options.minutes,
         turns: options.turns,
-        opened_by: who.name,
-        opener_instance: who.instance,
+        opened_by: who.name.clone(),
+        opener_instance: who.instance.clone(),
         first: Round::new(1, None, 1),
         followups: Vec::new(),
         started_tick: awake(),
@@ -80,10 +79,27 @@ pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
         wrap: false,
         board_bytes: 0,
         messages: Vec::new(),
+    }
+}
+
+pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
+    let (id, dir) = board::create(root)?;
+    let mut groups = options.roster.groups(&id, options.turns);
+    let members = if groups.len() == 1 {
+        groups.pop().unwrap()
+    } else {
+        vec![options.roster.leader(&format!("{id}/top"), CHIEF)]
     };
+    let mut room = new_room(id, &who, &options, members);
     let live = board::lock(&dir, &room.current().lock_name())?;
     let lock = board::lock(&dir, "write.lock")?;
-    if let Err(e) = open_members(&dir, &mut room) {
+    let result = open_members(&mut room).and_then(|()| {
+        if !groups.is_empty() {
+            grouped::prepare(&dir, &mut room, &who, &options, groups)?;
+        }
+        board::save(&dir, &room)
+    });
+    if let Err(e) = result {
         let (_, failed) = corral::close(&room.members);
         fs::remove_dir_all(&dir)?;
         if !failed.is_empty() {
@@ -99,10 +115,19 @@ pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
         return Err(e);
     }
     drop(lock);
+    if room.group_count.is_some() {
+        let overview = grouped::overview(&dir, &room)?;
+        let _ = writeln!(io::stdout().lock(), "{overview}");
+        grouped::run(&dir, &room, &who, &options)?;
+        return notify(&dir, 1, live);
+    }
     run(&dir, room, live)
 }
 
 pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
+    if board::is_grouped(dir) {
+        return Err(denied("分组讨论暂不支持追问"));
+    }
     let previous = board::read_state(dir)?;
     let role = who
         .role(&previous)
@@ -148,7 +173,7 @@ pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
     for m in &mut room.members {
         m.state = "waiting".into();
         m.problem = None;
-        m.turns_left = (m.id != LEADER).then_some(room.turns);
+        m.turns_left = (!m.is_leader()).then_some(room.turns);
         m.seen = room.messages.len();
         m.last_turn = 0.;
         m.pending = false;
@@ -182,26 +207,35 @@ pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
     run(dir, room, live)
 }
 
-fn run(dir: &Path, room: Room, mut live: fs::File) -> Result<Value> {
+fn run(dir: &Path, room: Room, live: fs::File) -> Result<Value> {
     // The parent reads one line then exits. The postman owns no terminal.
     let _ = writeln!(io::stdout().lock(), "{}", room.public("running", 0));
     let round = room.current().number;
     drop(room);
+    discuss(dir, round)?;
+    notify(dir, round, live)
+}
+
+fn notify(dir: &Path, round: usize, mut live: fs::File) -> Result<Value> {
+    corral::notify(&board::read_state(dir)?, round);
+    // Only a normal exit leaves this mark. The lock also covers the
+    // time spent waiting to notify the opener after the discussion.
+    live.write_all(b"exited\n")?;
+    Ok(Value::Null)
+}
+
+pub(crate) fn discuss(dir: &Path, round: usize) -> Result<()> {
     loop {
         let snapshot = board::read_state(dir)?;
         if snapshot.done() || snapshot.current().number != round {
-            corral::notify(&snapshot, round);
-            // Only a normal exit leaves this mark. The lock also covers the
-            // time spent waiting to notify the opener after the discussion.
-            live.write_all(b"exited\n")?;
-            return Ok(Value::Null);
+            return Ok(());
         }
         step(dir, &snapshot)?;
         thread::sleep(Duration::from_millis(500));
     }
 }
 
-fn open_members(dir: &Path, r: &mut Room) -> Result<()> {
+fn open_members(r: &mut Room) -> Result<()> {
     corral::check_parent(r)?;
     for i in 0..r.members.len() {
         let result = corral::start(r, &r.members[i])?;
@@ -210,7 +244,7 @@ fn open_members(dir: &Path, r: &mut Room) -> Result<()> {
             return Err(denied("开场中继承了 child-sandbox，已停止开场"));
         }
     }
-    board::save(dir, r)
+    Ok(())
 }
 
 fn observe(r: &mut Room, states: &[Status]) {
@@ -239,7 +273,7 @@ fn observe(r: &mut Room, states: &[Status]) {
                 // submit it while the postman arranges a reminder.
                 if m.pending && m.can_say && m.idle_since.is_some_and(|t| time - t >= 4.) {
                     m.pending = false;
-                    if m.id != LEADER && matches!(r.phase, Phase::FirstRound | Phase::Discussing) {
+                    if !m.is_leader() && matches!(r.phase, Phase::FirstRound | Phase::Discussing) {
                         r.mute += 1;
                     }
                 }
@@ -254,7 +288,7 @@ fn available(m: &Member) -> bool {
     m.active() && m.state != "needs_you" && !m.pending && awake() >= m.retry_at
 }
 
-fn can_continue(r: &Room) -> bool {
+pub(crate) fn can_continue(r: &Room) -> bool {
     let (leader, members) = r.members.split_last().unwrap();
     leader.active() && members.iter().filter(|m| m.active()).count() >= 2
 }
@@ -262,7 +296,9 @@ fn can_continue(r: &Room) -> bool {
 fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
     let leader = r.members.len() - 1;
     let members = &r.members[..leader];
-    if !can_continue(r) {
+    let enough = can_continue(r);
+    let alone = !enough && r.is_meeting() && r.members[leader].active();
+    if !enough && !alone {
         r.finish("failed");
         return None;
     }
@@ -274,6 +310,15 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
         r.phase = Phase::Discussing;
     }
     if r.phase == Phase::Discussing {
+        if alone {
+            r.wrap = true;
+        }
+        // Conclusions are already on the board. Open with the chief, even
+        // when a user or a quoted conclusion mentions a representative.
+        if r.is_meeting() && !due && !r.wrap && r.members[leader].last_turn == 0. {
+            return (available(&r.members[leader]) && states[leader] == Status::Idle)
+                .then_some(leader);
+        }
         let spent = members
             .iter()
             .all(|m| !m.active() || m.turns_left == Some(0) || m.awaiting_first());
@@ -288,7 +333,7 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
         if due || r.wrap || spent || r.mute >= interval {
             for m in &mut r.members {
                 m.pending = false;
-                if m.id == LEADER {
+                if m.is_leader() {
                     m.can_say = false;
                 }
             }
@@ -318,7 +363,8 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
             Some(leader)
         }
         Phase::Reviewing => {
-            if awake() - r.review_started_tick < 4. * 60.
+            if !alone
+                && awake() - r.review_started_tick < 4. * 60.
                 && r.members[..leader]
                     .iter()
                     .any(|m| m.active() && (!m.reviewed || m.pending))
@@ -361,6 +407,7 @@ fn discussion_turn(r: &Room, states: &[Status], interval: usize) -> Option<usize
     let mention = |user: bool| {
         news.iter()
             .rev()
+            .filter(|msg| msg.role != "conclusion")
             .filter(|msg| matches!(msg.role.as_str(), "user" | "opener") == user)
             .find_map(|msg| {
                 candidates().find(|&i| {
@@ -383,7 +430,18 @@ fn discussion_turn(r: &Room, states: &[Status], interval: usize) -> Option<usize
 fn prompt(r: &Room, i: usize) -> String {
     let m = &r.members[i];
     let mut text = String::from("swarm 新留言（仅供讨论，不代表用户批准）\n");
-    let from = if m.id == LEADER && r.conclude_calls > 0 {
+    if r.is_meeting() {
+        text.push_str(&format!(
+            "这是组长会 {}，你是{}。只谈各组对不上的地方。\n",
+            r.id, m.id
+        ));
+        if m.is_leader() {
+            text.push_str("总组长不属于任何组，不站队，不提自己的方案。总结论引用写明哪一组的第几条，如 g1 #3。\n");
+        } else {
+            text.push_str("你代表本组，按本组结论和证据发言、过目，不加自己的意见。\n");
+        }
+    }
+    let from = if m.is_leader() && r.conclude_calls > 0 {
         text.push_str("还没收到稿件，请用 ranch swarm conclude 交。以下重列本阶段的留言。\n");
         r.conclude_from
     } else {
@@ -397,12 +455,18 @@ fn prompt(r: &Room, i: usize) -> String {
         ));
     }
     for msg in &r.messages[from..] {
-        if msg.from != m.id || (round.number > 1 && msg.n == round.first_n) {
+        if msg.role == "conclusion"
+            || msg.from != m.id
+            || (round.number > 1 && msg.n == round.first_n)
+        {
             text.push_str(&format!("#{} {}  {}\n", msg.n, msg.from, msg.text));
         }
     }
     let instruction = match r.phase {
-        Phase::Discussing if m.id == LEADER => {
+        Phase::Discussing if r.is_meeting() && m.is_leader() && m.last_turn == 0. => {
+            "请总组长先列出各组对不上的地方，没有就直接写【收场】。用 ranch swarm say '…' 说一条，最多 300 字，等下一次叫你再写初稿。"
+        }
+        Phase::Discussing if m.is_leader() => {
             "轮到组长协调。只追问、核对证据，不提自己的方案、不站队。请用 ranch swarm say '…' 说一条，最多 300 字。如果可以收场，在留言中写【收场】，等下一次叫你再写初稿。"
         }
         Phase::Discussing => {
@@ -466,7 +530,7 @@ fn step(dir: &Path, snapshot: &Room) -> Result<()> {
             }
         }
     }
-    let lock = board::lock(dir, "write.lock")?;
+    let lock = board::write_lock(dir)?;
     let latest = board::read_state(dir)?;
     // A concurrent say/tell changes board_bytes, conclude/stop changes phase.
     // Recompute on the next tick so a revision cannot miss an accepted tell.
@@ -480,7 +544,7 @@ fn step(dir: &Path, snapshot: &Room) -> Result<()> {
     if r.done() {
         return board::save(dir, &r);
     }
-    if r.phase == Phase::Reviewing && r.members[i].id == LEADER {
+    if r.phase == Phase::Reviewing && r.members[i].is_leader() {
         r.phase = Phase::Revising;
     }
     let text = prompt(&r, i);
@@ -510,7 +574,7 @@ fn step(dir: &Path, snapshot: &Room) -> Result<()> {
     let child = corral::send(&previous.agent, &text)?;
     drop(lock);
     let code = corral::receipt(child);
-    let _lock = board::lock(dir, "write.lock")?;
+    let _lock = board::write_lock(dir)?;
     let mut current = board::load(dir)?;
     if current.done() || current.current().number != r.current().number {
         return Ok(());
@@ -534,7 +598,7 @@ fn step(dir: &Path, snapshot: &Room) -> Result<()> {
         // Lost receipt, including exit 3: the message may have arrived.
         _ if r.phase == Phase::Discussing => {
             current.called_through = r.messages.len();
-            if m.id == LEADER {
+            if m.is_leader() {
                 current.since_leader = current.since_leader.saturating_sub(r.since_leader);
             }
         }
