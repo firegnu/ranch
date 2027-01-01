@@ -110,7 +110,7 @@ pub(crate) fn kinds() -> Value {
     let kinds = KINDS.iter().map(|k| json!({
         "kind": k.name, "efforts": k.effort.map(|(_, levels)| levels), "model_list": k.list.is_some()
     })).collect::<Vec<_>>();
-    json!({"ok":true,"min":MIN,"max":MAX,"grouped_max":GROUPED_MAX,"kinds":kinds})
+    json!({"ok":true,"min":MIN,"max":MAX,"grouped_max":GROUPED_MAX,"advisor":true,"kinds":kinds})
 }
 
 pub(crate) fn models(name: &str) -> Result<Value> {
