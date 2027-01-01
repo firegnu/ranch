@@ -7,7 +7,7 @@ use crate::{
 use serde_json::Value;
 use std::{
     env, fs,
-    io::{self, BufRead, Write},
+    io::{self, BufRead, Seek, Write},
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
@@ -16,11 +16,20 @@ use std::{
 };
 
 pub(crate) fn launch(command_name: &str, args: &[&str]) -> Result<Value> {
+    // Read terminal input before setsid. The postman must not retain the caller's pipe or tty.
+    let stdin = if command_name == "__postman" && args.windows(2).any(|a| a == ["--roster", "-"]) {
+        let mut file = tempfile::tempfile()?;
+        io::copy(&mut io::stdin().lock(), &mut file)?;
+        file.rewind()?;
+        Stdio::from(file)
+    } else {
+        Stdio::null()
+    };
     let mut command = Command::new(env::current_exe()?.canonicalize()?);
     command
         .args(["swarm", command_name])
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     // Only the async-signal-safe setsid runs between fork and exec.
@@ -45,13 +54,7 @@ pub(crate) fn launch(command_name: &str, args: &[&str]) -> Result<Value> {
 
 pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
     let (id, dir) = board::create(root)?;
-    let members = options
-        .names
-        .iter()
-        .map(String::as_str)
-        .chain([LEADER])
-        .map(|name| Member::new(&id, name, options.turns))
-        .collect();
+    let members = options.roster.members(&id, options.turns);
     let mut room = Room {
         id,
         topic: options.topic,
@@ -281,7 +284,8 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
         if !due && !r.wrap && waiting {
             return None;
         }
-        if due || r.wrap || spent || r.mute >= 3 {
+        let interval = members.len().div_ceil(2).max(3);
+        if due || r.wrap || spent || r.mute >= interval {
             for m in &mut r.members {
                 m.pending = false;
                 if m.id == LEADER {
@@ -290,7 +294,7 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
             }
             r.phase = Phase::Concluding;
         } else {
-            return discussion_turn(r, states);
+            return discussion_turn(r, states, interval);
         }
     }
     let ready = |i: usize| available(&r.members[i]) && states[i] == Status::Idle;
@@ -328,7 +332,15 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
     }
 }
 
-fn discussion_turn(r: &Room, states: &[Status]) -> Option<usize> {
+fn mentions(text: &str, id: &str) -> bool {
+    text.split('@').skip(1).any(|s| {
+        s.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+            .next()
+            == Some(id)
+    })
+}
+
+fn discussion_turn(r: &Room, states: &[Status], interval: usize) -> Option<usize> {
     let leader = r.members.len() - 1;
     let news = &r.messages[r.called_through..];
     let candidates = || {
@@ -345,13 +357,13 @@ fn discussion_turn(r: &Room, states: &[Status]) -> Option<usize> {
             .find_map(|msg| {
                 candidates().find(|&i| {
                     let id = &r.members[i].id;
-                    msg.from != *id && msg.text.contains(&format!("@{id}"))
+                    msg.from != *id && mentions(&msg.text, id)
                 })
             })
     };
     let i = mention(true)
         .or_else(|| {
-            (r.since_leader >= 3 && r.members[leader].state != "needs_you").then_some(leader)
+            (r.since_leader >= interval && r.members[leader].state != "needs_you").then_some(leader)
         })
         .or_else(|| mention(false))
         .or_else(|| {

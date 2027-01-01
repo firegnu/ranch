@@ -2,22 +2,28 @@
 mod board;
 mod corral;
 mod postman;
+mod roster;
 
 use board::{Actor, LEADER, Message, Phase, Room, local, now};
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
+    process::Command,
     thread,
     time::Duration,
 };
 
 const USAGE: &str = "用户点名才开。agent 可以建议，不能自己决定开场。
 各家免确认、不套沙箱。只看材料、不改文件只写在说明里，程序拦不住。
-ranch swarm start <题目> --with claude,codex,agy,canter [--cwd <目录>] [--task <编号>] [--turns 4] [--minutes 20]
-  也可以用 --file <题目.md> 代替题目，名单选 2 到 4 家，每家一个。
+ranch swarm start <题目> (--with claude:2,codex | --roster <文件或 ->) [--cwd <目录>] [--task <编号>] [--turns 4] [--minutes 20]
+  也可以用 --file <题目.md> 代替题目。参加者共 2 到 10 人，另加 Claude Code 组长。
+  --with 每种写一次，省略数量为 1。--roster 读 JSON，- 从标准输入读。
+  例如 {\"members\":[{\"kind\":\"claude\",\"count\":2,\"model\":\"sonnet\"}],\"leader\":{\"effort\":\"high\"}}
   start、show 和 ls 都返回 cwd 和 task，没写 --task 时 task 为 null。解散后仍可查。
+ranch swarm kinds
+ranch swarm models <种类>
 ranch swarm watch [<场>]
 ranch swarm show [<场>] [--after N]
 ranch swarm tell [<场>] <话>
@@ -67,6 +73,28 @@ fn usage(s: &str) -> Error {
     Error::new(2, "usage", s)
 }
 
+// Status and model lists can both exceed a pipe buffer while we wait for exit.
+fn capture(cmd: &mut Command, seconds: u64) -> io::Result<(Option<i32>, Vec<u8>)> {
+    let mut out = tempfile::tempfile()?;
+    let mut child = cmd.stdout(out.try_clone()?).spawn()?;
+    let until = board::awake() + seconds as f64;
+    let code = loop {
+        if let Some(status) = child.try_wait()? {
+            break status.code();
+        }
+        if board::awake() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    out.rewind()?;
+    let mut bytes = Vec::new();
+    out.read_to_end(&mut bytes)?;
+    Ok((code, bytes))
+}
+
 pub fn run(args: &[&str]) -> u8 {
     let (code, value) = match execute(args) {
         Ok(Value::Null) => return 0,
@@ -80,8 +108,11 @@ pub fn run(args: &[&str]) -> u8 {
 }
 
 fn execute(args: &[&str]) -> Result<Value> {
-    if matches!(args, ["--help" | "-h"]) {
-        return Ok(json!({"ok":true,"usage":USAGE}));
+    match args {
+        ["--help" | "-h"] => return Ok(json!({"ok":true,"usage":USAGE})),
+        ["kinds"] => return Ok(roster::kinds()),
+        ["models", kind] => return roster::models(kind),
+        _ => {}
     }
     let home = env::var_os("HOME")
         .filter(|h| !h.is_empty())
@@ -102,10 +133,15 @@ fn execute(args: &[&str]) -> Result<Value> {
             if args[0] == "ask" {
                 return postman::launch("__ask", rest);
             }
-            let (question, ids) = rest
-                .split_last()
-                .filter(|(q, _)| !q.trim().is_empty())
-                .ok_or_else(|| usage("请写要追问的问题"))?;
+            let (question, ids) = rest.split_last().ok_or_else(|| usage("请写要追问的问题"))?;
+            if question.trim().is_empty()
+                || question.starts_with("--")
+                || (ids.is_empty() && board::resolve(&root, Some(question)).is_ok())
+            {
+                return Err(usage(
+                    "请用 ranch swarm ask [<场>] <问题>，问题不能以 -- 开头",
+                ));
+            }
             postman::ask(&select(&root, ids)?, who, question)
         }
         ["ls"] => {
@@ -301,7 +337,7 @@ struct Options {
     topic: String,
     cwd: String,
     task: Option<String>,
-    names: Vec<String>,
+    roster: roster::Roster,
     turns: u32,
     minutes: u32,
 }
@@ -309,14 +345,15 @@ struct Options {
 impl Options {
     fn parse(args: &[&str]) -> Result<Self> {
         let mut args = args.iter().copied();
-        let (mut topic, mut file, mut cwd, mut task, mut names, mut turns, mut minutes) =
-            (None, None, None, None, None, None, None);
+        let (mut topic, mut file, mut cwd, mut task) = (None, None, None, None);
+        let (mut names, mut roster, mut turns, mut minutes) = (None, None, None, None);
         while let Some(arg) = args.next() {
             let slot = match arg {
                 "--file" => &mut file,
                 "--cwd" => &mut cwd,
                 "--task" => &mut task,
                 "--with" => &mut names,
+                "--roster" => &mut roster,
                 "--turns" => &mut turns,
                 "--minutes" => &mut minutes,
                 s if !s.starts_with('-') && topic.is_none() => {
@@ -330,21 +367,7 @@ impl Options {
             }
             *slot = Some(args.next().ok_or_else(|| usage("开场参数缺少值"))?);
         }
-        let names: Vec<_> = names
-            .unwrap_or_default()
-            .split(',')
-            .map(String::from)
-            .collect();
-        if !(2..=4).contains(&names.len())
-            || names.iter().enumerate().any(|(i, n)| {
-                !matches!(n.as_str(), "claude" | "codex" | "agy" | "canter")
-                    || names[..i].contains(n)
-            })
-        {
-            return Err(usage(
-                "--with 请在 claude、codex、agy、canter 中选 2 到 4 家，每家一次",
-            ));
-        }
+        let roster = roster::Roster::parse(names, roster)?;
         let topic = match (topic, file) {
             (Some(s), None) => s.into(),
             (None, Some(path)) => fs::read_to_string(path)?,
@@ -370,7 +393,7 @@ impl Options {
             topic,
             cwd: cwd.to_string_lossy().into_owned(),
             task: task.map(String::from),
-            names,
+            roster,
             turns: number(turns.unwrap_or("4"))?,
             minutes: number(minutes.unwrap_or("20"))?,
         })

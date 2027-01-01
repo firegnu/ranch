@@ -863,7 +863,7 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 
 ## `ranch swarm`（R86）
 
-用户点名才开。agent 可以建议，不能自行开场。各家用默认模型、免确认、不套沙箱。「只看材料、不改文件」靠提示约束。开场的 agent 设了 `child-sandbox` 时直接拒绝。开场者可以是用户，也可以是用户指定的 corral agent。无需 paddock 或常驻主控。
+用户点名才开。agent 可以建议，不能自行开场。各家免确认、不套沙箱。「只看材料、不改文件」靠提示约束。开场的 agent 设了 `child-sandbox` 时直接拒绝。开场者可以是用户，也可以是用户指定的 corral agent。无需 paddock 或常驻主控。
 
 场号由本地日期和当天的序号组成，例如 `261231-1`。只有一场没解散时可省略场号。解散后凭场号仍能查看。除 `watch` 外，每条命令向标准输出写一行 JSON，成功时 `ok:true`、退出码 0。
 
@@ -871,7 +871,9 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 
 | 命令 | 效果 |
 | --- | --- |
-| `ranch swarm start "<题目>" --with claude,codex,agy,canter [--task <编号>]` | 按名单新开各家，再开一个 Claude Code 组长。开好就返回，邮差在后台主持讨论。中途开不起来则回收这次已开的 agent 并报错 |
+| `ranch swarm start "<题目>" --with claude:2,codex [--task <编号>]` | 按名单新开参加者，再开一个 Claude Code 组长。也可以用 `--roster <文件>` 代替 `--with <名单>`。开好就返回，邮差在后台主持讨论。中途开不起来则回收这次已开的 agent 并报错 |
+| `ranch swarm kinds` | 列出参加者人数范围、种类、强度和能否查模型 |
+| `ranch swarm models <种类>` | 列出这一家可用的模型和各模型的强度 |
 | `ranch swarm watch [<场>]` | 实时看留言和状态。Ctrl-C 退出观看，讨论照常进行 |
 | `ranch swarm tell [<场>] "<话>"` | 插话写上留言板。写 `@codex` 下一个就叫它，写 `@组长 收场吧` 提前收场 |
 | `ranch swarm ask [<场>] "<问题>"` | 结论出来以后、解散之前，让原班 agent 接着答。追问开始就返回 `show` 的整个对象，讨论在后台跑。可以一问再问 |
@@ -880,11 +882,11 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 | `ranch swarm show [<场>] [--after N]` | 给程序读的 JSON 快照，可只取编号大于 N 的留言 |
 | `ranch swarm ls` | 列出所有场，新的在前 |
 
-`start` 必须给 `--with`，在上面四家里选 2 到 4 家，每家一个。可用 `--file 题目.md` 代替直接写题目。`--cwd <目录>` 指定看材料的目录，默认当前目录。`--turns 4` 限制每家最多说几条，默认 4 条，含第一条，过目另算。`--minutes 20` 默认讨论 20 分钟，到点组长开始收场，再过 12 分钟无论如何结束。电脑睡着的时间不计入。
+`start` 可用 `--file 题目.md` 代替直接写题目。`--cwd <目录>` 指定看材料的目录，默认当前目录。`--turns 4` 限制每人最多说几条，默认 4 条，含第一条，过目另算。`--minutes 20` 默认讨论 20 分钟，到点组长开始收场，再过 12 分钟无论如何结束。电脑睡着的时间不计入。
 
 可用 `--task P5-266` 记下本场讨论的任务编号（R94）。编号原样保存在本场记录里，不检查格式、不查任务文件，也不加到提示词或 agent 标签里。空白、缺值或重复指定都报用法错误，退出码 2。
 
-各家先独立说一条，之后一次叫一家。优先叫被 @ 的，否则叫最久没说话的。每三条请组长协调一次。次数用完、到时间、连续三次没人说话或组长在留言中写【收场】，就请组长写初稿。各家过目，说「同意」或指出最要紧的一处错。组长改定后结束，保留所有 agent 等用户解散。若开场者是 agent，邮差用 `corral send` 通知原实例，忙时最多等 10 分钟。
+每人先独立说一条，之后一次叫一人。优先叫被 @ 的，否则叫最久没说话的。每 N 条参加者留言请组长协调一次。次数用完、到时间、连续 N 次没人说话或组长在留言中写【收场】，就请组长写初稿。N 是开场参加者人数的一半，向上取整，至少 3（2 到 6 人用 3，7 到 8 人用 4，9 到 10 人用 5）。追问也用这个数。各人过目，说「同意」或指出最要紧的一处错。组长改定后结束，保留所有 agent 等用户解散。若开场者是 agent，邮差用 `corral send` 通知原实例，忙时最多等 10 分钟。
 
 开场时各说第一条最多等 8 分钟，过目最多等 4 分钟，分别从进入该阶段算起，不计电脑睡眠时间。仅出现 `needs_you` 不会提前放行。到时跳过未交的成员，后续轮次继续，迟到的留言仍收。`--minutes` 和最后期限照旧，先到的生效。
 
@@ -892,13 +894,61 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 
 各说第一条时收到的 `tell` 等这个阶段结束再送。讨论中随下一次叫人送到。写初稿和过目时也收，组长改定前会收到。开始改定、结束或被叫停后拒收，退出码 4 并说明原因。
 
+### 开场名单、种类和模型（R95）
+
+参加者共 2 到 10 人，组长另算。`--with` 和 `--roster` 必须给一个，只能给一个。
+
+- `--with claude:2,codex` 开两个 Claude Code、一个 Codex，模型和强度都用各家默认值。数量省略时是 1，同一种类只能写一次。
+- `--roster 名单.json` 读文件，`--roster -` 从标准输入读同样的 JSON。同一种类可以有几行，按顺序展开。`count` 省略时是 1。`leader` 可省略，只能写 `model`、`effort`。参加者和组长没写哪一项就不传那一项参数。模型名原样交给那一家，不查模型列表。
+
+```json
+{"members":[
+  {"kind":"claude","model":"opus[1m]","effort":"high","count":2},
+  {"kind":"claude","model":"sonnet"},
+  {"kind":"codex"}],
+ "leader":{"model":"opus[1m]","effort":"high"}}
+```
+
+上例按种类编号为 `claude`、`claude-2`、`claude-3`、`codex`。留言的 `from`、`show` 的成员 `id` 和 `ls` 的成员名单都用这些名字，corral 名字如 `swarm/261231-1/claude-2`。组长仍叫「组长」，corral 名字以 `/leader` 结尾。`@claude-2` 和 `@claude` 只叫对应的人，名字后可紧跟中文或标点。未知字段或种类、这一家不支持的强度、数量不是正整数或总人数越界，都报用法错误，退出码 2，一个 agent 都不开。
+
+`kinds` 返回如下。程序可按 `min`、`max` 限制总人数。`efforts` 是这一家可选的强度，`null` 表示不能单选强度。旧版 ranch 不支持 `kinds`，退出码 2，paddock 可退回原来的四家和 `--with` 写法。
+
+```json
+{"ok":true,"min":2,"max":10,"kinds":[
+  {"kind":"claude","efforts":["low","medium","high","xhigh","max"],"model_list":false},
+  {"kind":"codex","efforts":["low","medium","high","xhigh","max","ultra","persistent"],"model_list":false},
+  {"kind":"agy","efforts":null,"model_list":true},
+  {"kind":"canter","efforts":null,"model_list":false},
+  {"kind":"pi","efforts":["off","minimal","low","medium","high","xhigh","max"],"model_list":true},
+  {"kind":"omp","efforts":["off","minimal","low","medium","high","xhigh","max","persistent","auto"],"model_list":true}]}
+```
+
+只有 `model_list:true` 的种类能用 `models` 查询，其他种类退出码 2。最多等 15 秒，没装、没登录或超时退出码 1，`message` 说明原因。只列模型，不开 agent。`ranch swarm models omp` 的一项如下。
+
+```json
+{"ok":true,"models":[{"id":"deepseek/deepseek-flash","efforts":["low","high","max"]}]}
+```
+
+`id` 可直接填进名单的 `model`。模型的 `efforts` 是这个模型可选的强度，`[]` 表示不能选，`null` 表示不知道，按 `kinds` 给的选。
+
+| 种类 | 启动命令 | 模型和强度参数 | 模型列表来源 |
+| --- | --- | --- | --- |
+| claude | `claude --dangerously-skip-permissions` | `--model`、`--effort` | 无 |
+| codex | `codex --yolo --disable memories` | `-m`、`-c model_reasoning_effort="…"` | 无 |
+| agy | `agy --dangerously-skip-permissions` | `--model` | `agy models` 的模型 ID，强度给 `null` |
+| canter | `canter --yolo` | `--model` | 无 |
+| pi | `pi` | `--model`、`--thinking` | `pi --list-models` 的 `provider/model`，thinking 为 no 给 `[]`，yes 给 `null` |
+| omp | `omp --approval-mode yolo` | `--model`、`--thinking` | `omp models --json` 的 `selector` 和 `thinking`，后者为 `null` 时给 `[]` |
+
 ### 追问（R91）
 
-和 `tell` 一样，只有用户和开场的那个 agent 可以 `ask`。开场的 agent 只在用户说要追问时才用。还在讨论、没有结论、已解散的都拒收，退出码 4 并说明原因。两个追问同时来只收一个，另一个退出码 4。
+和 `tell` 一样，只有用户和开场的那个 agent 可以 `ask`。开场的 agent 只在用户说要追问时才用。问题以 `--` 开头，或只给一个参数且它就是现有的场号，报用法错误，退出码 2，不开始追问。还在讨论、没有结论、已解散的都拒收，退出码 4 并说明原因。两个追问同时来只收一个，另一个退出码 4。
 
-开始前重新核对原来的实例。组长没了或剩下不到两家参加者，退出码 4，说明谁不在了，原来的状态和结论不变。人手够就继续，已退出或同名重开的标 `gone`。出错停下的（如接口报错、额度用完）也不算在内，先到它的窗口让它接着跑，再追问。上一轮的邮差还在等着通知开场者时也能马上追问。每次追问结束照常通知。追问没起来或邮差中途退出，旧结论仍在。邮差中途退出后可以先 `stop` 再 `ask`。
+第 1 轮通知开场的 agent「swarm X 已结束，请用 …」。之后写「swarm X 第 N 轮追问已结束」，该轮没有定稿时再写「这次没谈成，结论仍是上一份」。即使已经开始下一轮，通知仍按所报轮次的结果写。
 
-问题是这一轮第一条留言，用户问的 `role` 为 `user`，开场的 agent 问的为 `opener`。直接进讨论，一次叫一家。每家第一次被叫时会收到问题和上一份结论。每家最多 2 条，过目另算，最多谈 10 分钟，到点组长收场，再过 12 分钟无论如何结束。每家的发言次数和讨论时限固定，不能传参数修改。组长写初稿、各家过目、组长改定照旧。新结论仍分四节，单独读也能懂。「答案」开头写明这次问了什么、和上一份比改了什么，没改就写没改。
+开始前重新核对原来的实例。组长没了或剩下不到两名参加者，退出码 4，说明谁不在了，原来的状态和结论不变。人手够就继续，已退出或同名重开的标 `gone`。出错停下的（如接口报错、额度用完）也不算在内，先到它的窗口让它接着跑，再追问。上一轮的邮差还在等着通知开场者时也能马上追问。每次追问结束照常通知。追问没起来或邮差中途退出，旧结论仍在。邮差中途退出后可以先 `stop` 再 `ask`。
+
+问题是这一轮第一条留言，用户问的 `role` 为 `user`，开场的 agent 问的为 `opener`。直接进讨论，一次叫一人。每人第一次被叫时会收到问题和上一份结论。每人最多 2 条，过目另算，最多谈 10 分钟，到点组长收场，再过 12 分钟无论如何结束。每人的发言次数和讨论时限固定，不能传参数修改。组长写初稿、各人过目、组长改定照旧。新结论仍分四节，单独读也能懂。「答案」开头写明这次问了什么、和上一份比改了什么，没改就写没改。
 
 ### 参加者命令
 
@@ -939,10 +989,10 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
  "round":1,"round_started_at":1798690000.0,
  "rounds":[{"round":1,"question":null,"first_n":1,"started_at":1798690000.0,"ended_at":null,"end_reason":null,"conclusion":null}],
  "members":[
-  {"id":"claude","role":"member","agent":"swarm/261231-1/claude","instance":"68fce5f1984e","state":"waiting","turns_left":2,"problem":null},
-  {"id":"codex","role":"member","agent":"swarm/261231-1/codex","instance":"0c1d2e3f4a5b","state":"thinking","turns_left":2,"problem":null},
-  {"id":"agy","role":"member","agent":"swarm/261231-1/agy","instance":"77aa88bb99cc","state":"needs_you","turns_left":3,"problem":"卡在确认框上"},
-  {"id":"组长","role":"leader","agent":"swarm/261231-1/leader","instance":"1a2b3c4d5e6f","state":"waiting","turns_left":null,"problem":null}],
+  {"id":"claude","role":"member","kind":"claude","model":"opus[1m]","effort":"high","agent":"swarm/261231-1/claude","instance":"68fce5f1984e","state":"waiting","turns_left":2,"problem":null},
+  {"id":"codex","role":"member","kind":"codex","model":null,"effort":null,"agent":"swarm/261231-1/codex","instance":"0c1d2e3f4a5b","state":"thinking","turns_left":2,"problem":null},
+  {"id":"agy","role":"member","kind":"agy","model":null,"effort":null,"agent":"swarm/261231-1/agy","instance":"77aa88bb99cc","state":"needs_you","turns_left":3,"problem":"卡在确认框上"},
+  {"id":"组长","role":"leader","kind":"claude","model":null,"effort":null,"agent":"swarm/261231-1/leader","instance":"1a2b3c4d5e6f","state":"waiting","turns_left":null,"problem":null}],
  "messages":[{"n":3,"from":"组长","role":"leader","at":1798690120.0,"text":"……"}],
  "last_n":4,"draft":null,"conclusion":null}
 ```
@@ -950,9 +1000,10 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
 | 字段 | 取值 |
 | --- | --- |
 | `cwd`、`task` | 开场时的工作目录绝对路径和任务编号。没写 `--task` 或旧场没有记录时，`task` 为 `null`。解散后 `show` 和 `ls` 仍返回这两项 |
-| `phase` | `first_round` 各说第一条、`discussing` 讨论中、`concluding` 组长写初稿、`reviewing` 各家过目、`revising` 组长改定、`ended` 结束还没解散、`closed` 已解散封存 |
-| `end_reason` | 未结束为 `null`。`done` 结论改定、`stopped` 被叫停、`timeout` 到最后期限、`failed` 无法继续（组长没了、剩下不到两家或组长重叫后仍未交稿）。有无结论以 `conclusion` 为准 |
+| `phase` | `first_round` 各说第一条、`discussing` 讨论中、`concluding` 组长写初稿、`reviewing` 各人过目、`revising` 组长改定、`ended` 结束还没解散、`closed` 已解散封存 |
+| `end_reason` | 未结束为 `null`。`done` 结论改定、`stopped` 被叫停、`timeout` 到最后期限、`failed` 无法继续（组长没了、参加者不足两人或组长重叫后仍未交稿）。有无结论以 `conclusion` 为准 |
 | `postman` | 当前轮的邮差。`running` 正在跑（含结束后等着通知开场者）、`lost` 邮差意外退出（不会再叫人，可以先 `stop` 再 `close`）、`exited` 正常收工 |
+| 成员 `kind`、`model`、`effort` | 参加者和组长都有。种类按名字和角色给出，组长固定为 `claude`。模型和强度是开场时指定的，未指定或旧版开的场给 `null` |
 | 成员 `state` | `waiting` 等着、`thinking` 正在想、`needs_you` 需要用户处理（确认框、被暂停、用户正在窗口打字）、`failed` 出错停下、`gone` 已退出或同名重开。后三种的 `problem` 给一句原因 |
 | 留言 `role` | `member` 参加者、`leader` 组长、`user` 用户在 corral 外插话、`opener` 开场的 agent 插话（`from` 是它的名字，如 `ranch/main`）。其他 agent 插话会被拒绝 |
 | `last_n` | 留言板最后一条的编号，尚无留言为 0。`--after N` 只筛选 `messages`，其他字段照给 |

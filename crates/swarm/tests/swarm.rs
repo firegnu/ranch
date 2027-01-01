@@ -648,3 +648,218 @@ fn legacy_room_can_be_listed_viewed_and_asked() {
     assert_eq!(asked["rounds"][0], show["rounds"][0]);
     h.run(None, &["stop"], 0);
 }
+
+#[test]
+fn roster_names_arguments_and_show() {
+    let h = Home::new();
+    let roster = json!({"members":[
+        {"kind":"claude","model":"opus[1m]","effort":"high","count":2},
+        {"kind":"codex","model":"custom","effort":"persistent"},
+        {"kind":"claude","model":"sonnet"},
+        {"kind":"agy","model":"Gemini (High)"},
+        {"kind":"canter"},
+        {"kind":"pi","model":"p/m","effort":"off"},
+        {"kind":"omp","model":"o/m","effort":"auto"}],
+        "leader":{"model":"opus[1m]","effort":"xhigh"}});
+    h.file("roster.json", &roster.to_string());
+    let out = h
+        .command(None)
+        .args(["start", "题目", "--roster", "-"])
+        .stdin(fs::File::open(h.0.path().join("roster.json")).unwrap())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let s = h.run(None, &["show"], 0);
+    let ids = json!([
+        "claude", "claude-2", "codex", "claude-3", "agy", "canter", "pi", "omp", "组长"
+    ]);
+    assert_eq!(h.run(None, &["ls"], 0)["swarms"][0]["members"], ids);
+    let claude = json!([
+        "claude",
+        "--dangerously-skip-permissions",
+        "--model",
+        "opus[1m]",
+        "--effort",
+        "high"
+    ]);
+    let expected = json!([
+        claude,
+        claude,
+        [
+            "codex",
+            "--yolo",
+            "--disable",
+            "memories",
+            "-m",
+            "custom",
+            "-c",
+            "model_reasoning_effort=\"persistent\""
+        ],
+        [
+            "claude",
+            "--dangerously-skip-permissions",
+            "--model",
+            "sonnet"
+        ],
+        [
+            "agy",
+            "--dangerously-skip-permissions",
+            "--model",
+            "Gemini (High)"
+        ],
+        ["canter", "--yolo"],
+        ["pi", "--model", "p/m", "--thinking", "off"],
+        [
+            "omp",
+            "--approval-mode",
+            "yolo",
+            "--model",
+            "o/m",
+            "--thinking",
+            "auto"
+        ],
+        [
+            "claude",
+            "--dangerously-skip-permissions",
+            "--model",
+            "opus[1m]",
+            "--effort",
+            "xhigh"
+        ]
+    ]);
+    for (i, argv) in expected.as_array().unwrap().iter().enumerate() {
+        let m = &s["members"][i];
+        let row = match i {
+            0 => &roster["members"][0],
+            8 => &roster["leader"],
+            _ => &roster["members"][i - 1],
+        };
+        assert_eq!(m["id"], ids[i]);
+        assert_eq!(m["kind"], argv[0]);
+        for key in ["model", "effort"] {
+            assert_eq!(m.get(key), Some(&row[key]));
+        }
+        let name = if i == 8 {
+            "leader"
+        } else {
+            ids[i].as_str().unwrap()
+        };
+        let start: Vec<String> = serde_json::from_str(&h.read(&format!("{name}.start"))).unwrap();
+        assert_eq!(
+            start[1],
+            format!("swarm/{}/{name}", s["id"].as_str().unwrap())
+        );
+        assert_eq!(m["agent"], start[1]);
+        let split = start.iter().position(|arg| arg == "--").unwrap();
+        assert_eq!(json!(start[split + 1..]), *argv);
+    }
+    h.run(None, &["stop"], 0);
+    h.until(|r| r["postman"] == "exited");
+}
+
+#[test]
+fn roster_errors_before_any_start() {
+    let h = Home::new();
+    for (bad, detail) in [
+        (json!({"kind":"claude","typo":true}), "typo"),
+        (json!({"kind":"canter","effort":"high"}), "canter"),
+        (json!({"kind":"omp","count":10}), "10"),
+    ] {
+        h.file(
+            "roster.json",
+            &json!({"members":[{"kind":"codex"},bad]}).to_string(),
+        );
+        let err = h.run(None, &["start", "题目", "--roster", "roster.json"], 2);
+        assert!(err["message"].as_str().unwrap().contains(detail), "{err}");
+        assert!(
+            !fs::read_dir(h.0.path()).unwrap().any(|f| f
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".start"))
+        );
+    }
+}
+
+#[test]
+fn roster_mentions_match_whole_names() {
+    let h = Home::new();
+    let s = h.start("codex,claude:2");
+    h.run(None, &["tell", "@claude-2请接话"], 0);
+    for m in &s["members"].as_array().unwrap()[..3] {
+        h.run(Some(m), &["say", "第一条"], 0);
+        h.file(&format!("{}.state", m["id"].as_str().unwrap()), "idle");
+    }
+    h.until(|_| !h.read("claude-2.sent").is_empty());
+    assert!(h.read("claude.sent").is_empty());
+    h.run(None, &["tell", "@claude，轮到你了"], 0);
+    h.run(Some(&s["members"][2]), &["say", "第二条"], 0);
+    let r = h.until(|_| !h.read("claude.sent").is_empty());
+    assert_eq!(r["messages"][5]["from"], "claude-2");
+    assert!(h.read("codex.sent").is_empty());
+    assert_eq!(h.read("claude-2.sent").lines().count(), 1);
+    h.run(None, &["stop"], 0);
+    h.until(|r| r["postman"] == "exited");
+}
+
+#[test]
+fn roster_ten_members_allow_three_silences_and_coordinate_every_five() {
+    let h = Home::new();
+    let s = h.start("claude:10");
+    let (leader, members) = s["members"].as_array().unwrap().split_last().unwrap();
+    for (i, m) in members.iter().enumerate() {
+        if i < 7 {
+            h.run(Some(m), &["say", "证据"], 0);
+        }
+        h.file(&format!("{}.state", m["id"].as_str().unwrap()), "idle");
+    }
+    h.file("leader.state", "idle");
+    let r = h.until(|_| !h.read("leader.sent").is_empty());
+    assert_eq!(r["phase"], "discussing");
+    h.run(Some(leader), &["say", "继续"], 0);
+    h.file("leader.state", "idle");
+    let log = |m: &Value| format!("{}.sent", m["id"].as_str().unwrap());
+    let next = || members.iter().find(|m| !h.read(&log(m)).is_empty());
+    for _ in 0..5 {
+        h.until(|_| next().is_some() || h.read("leader.sent").lines().count() > 1);
+        assert_eq!(h.read("leader.sent").lines().count(), 1);
+        let m = next().unwrap();
+        h.file(&log(m), "");
+        h.run(Some(m), &["say", "补充"], 0);
+    }
+    h.until(|_| h.read("leader.sent").lines().count() == 2);
+    h.run(None, &["stop"], 0);
+    h.until(|r| r["postman"] == "exited");
+}
+
+#[test]
+fn roster_bad_ask_and_unsuccessful_follow_up_notification() {
+    let h = Home::new();
+    let opener = json!({"agent":"ranch/main","instance":"original"});
+    h.file("main.instance", "original");
+    h.file("main.state", "idle");
+    let first = completed(&h, Some(&opener));
+    let id = first["id"].as_str().unwrap();
+    h.until(|r| r["postman"] == "exited");
+    for args in [
+        &["ask", "--help"][..],
+        &["ask", id],
+        &["ask", id, "--turns"],
+    ] {
+        h.run(None, args, 2);
+    }
+    assert_eq!(h.run(None, &["show"], 0)["round"], 1);
+    assert!(
+        h.read("main.sent")
+            .contains(&format!("swarm {id} 已结束，请用"))
+    );
+    h.run(None, &["ask", id, "再问一句"], 0);
+    h.run(None, &["stop"], 0);
+    h.file("main.state", "idle");
+    h.until(|r| r["postman"] == "exited");
+    let sent = h.read("main.sent");
+    assert!(
+        sent.contains("第 2 轮追问已结束") && sent.contains("这次没谈成，结论仍是上一份"),
+        "{sent}"
+    );
+}

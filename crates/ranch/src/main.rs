@@ -6,7 +6,9 @@ use std::{io::Write, process::ExitCode};
 
 const USAGE: &str = "Usage:
   ranch deploy <VERSION> [--dry-run] [--yes]
-  ranch swarm start <题目> --with <名单>
+  ranch swarm start <题目> (--with <名单> | --roster <文件或 ->)
+  ranch swarm kinds
+  ranch swarm models <种类>
   ranch swarm watch|show|stop|close [<场>]
   ranch swarm tell [<场>] <话>
   ranch swarm ask [<场>] <问题>  （开场的 agent 只在用户要求追问时用）
