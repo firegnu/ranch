@@ -171,7 +171,7 @@ pub(crate) struct Message {
     pub text: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct Round {
     #[serde(rename = "round", default = "one")]
     pub number: usize,
@@ -182,6 +182,26 @@ pub(crate) struct Round {
     pub ended_at: Option<f64>,
     pub end_reason: Option<String>,
     pub conclusion: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Question {
+    pub n: usize,
+    pub text: String,
+    pub to: Option<String>,
+    pub state: String,
+    pub asked_at: f64,
+    pub expires_at: f64,
+    pub answer: Option<String>,
+    pub answered_by: Option<String>,
+    pub answered_at: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Waiting {
+    pub started_tick: f64,
+    pub group: Option<String>,
+    pub sent: bool,
 }
 
 fn one() -> usize {
@@ -215,6 +235,12 @@ pub(crate) struct Room {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advisor: Option<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<Question>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<Waiting>,
     pub topic: String,
     pub cwd: String,
     pub task: Option<String>,
@@ -269,7 +295,7 @@ impl Room {
             .find_map(|round| round.conclusion.as_deref())
     }
 
-    fn end_reason(&self) -> Option<&str> {
+    pub fn end_reason(&self) -> Option<&str> {
         if self.done() && !self.followups.is_empty() {
             Some("done")
         } else {
@@ -282,6 +308,7 @@ impl Room {
     }
 
     pub fn finish(&mut self, why: &str) {
+        self.resume();
         let round = self.current_mut();
         round.end_reason = Some(why.into());
         round.ended_at = Some(now());
@@ -297,7 +324,24 @@ impl Room {
         }
     }
 
+    pub fn resume(&mut self) {
+        if let Some(wait) = self.waiting.take() {
+            self.started_tick += awake() - wait.started_tick;
+            // Just like the first turn of a meeting, call the chief before
+            // considering mentions or a representative's remaining turns.
+            self.members.last_mut().unwrap().last_turn = 0.;
+            if let Some(q) = self.questions.last_mut()
+                && q.state == "waiting"
+            {
+                q.state = "expired".into();
+            }
+        }
+    }
+
     pub fn tick(&mut self) {
+        if self.waiting.is_some() {
+            return;
+        }
         self.elapsed = (awake() - self.started_tick) as u64;
         if self.elapsed >= u64::from(self.minutes) * 60 + 720 {
             self.finish("timeout");
@@ -475,7 +519,13 @@ pub(crate) fn postman(dir: &Path, r: &Room) -> Result<&'static str> {
     if r.done() && r.id.contains('/') {
         return Ok("exited");
     }
-    let file = File::open(whole(dir).join(r.current().lock_name()))?;
+    // A group's second round can run in any round of the parent swarm.
+    let lock = if r.id.contains('/') && !r.is_meeting() && !r.followups.is_empty() {
+        read_state(whole(dir))?.current().lock_name()
+    } else {
+        r.current().lock_name()
+    };
+    let file = File::open(whole(dir).join(lock))?;
     match file.try_lock_shared() {
         Ok(()) if file.metadata()?.len() > 0 => Ok("exited"),
         Ok(()) => Ok("lost"),
@@ -484,13 +534,24 @@ pub(crate) fn postman(dir: &Path, r: &Room) -> Result<&'static str> {
     }
 }
 
-pub(crate) fn read_state(dir: &Path) -> Result<Room> {
-    let path = dir.join("grouped.json");
-    let bytes = fs::read(if path.is_file() {
-        path
+// A worker may have failed because its directory became read-only. Keep
+// its final state alongside grouped.json in that case, including on close.
+fn failed_path(dir: &Path) -> PathBuf {
+    dir.with_extension("failed.json")
+}
+
+fn state_path(dir: &Path) -> PathBuf {
+    if is_overview(dir) {
+        dir.join("grouped.json")
+    } else if dir != whole(dir) && failed_path(dir).is_file() {
+        failed_path(dir)
     } else {
         dir.join("state.json")
-    })?;
+    }
+}
+
+pub(crate) fn read_state(dir: &Path) -> Result<Room> {
+    let bytes = fs::read(state_path(dir))?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 
@@ -559,14 +620,25 @@ pub(crate) fn load(dir: &Path) -> Result<Room> {
 }
 
 pub(crate) fn save(dir: &Path, r: &Room) -> Result<()> {
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    tmp.write_all(&serde_json::to_vec(r)?)?;
-    let name = if r.group_count.is_some() {
-        "grouped.json"
+    let path = if r.group_count.is_some() {
+        dir.join("grouped.json")
     } else {
-        "state.json"
+        state_path(dir)
     };
-    tmp.persist(dir.join(name)).map_err(|e| e.error)?;
+    persist(&path, r)
+}
+
+pub(crate) fn fail_group(dir: &Path, r: &mut Room) -> Result<()> {
+    if !r.done() {
+        r.finish("failed");
+    }
+    save(dir, r).or_else(|_| persist(&failed_path(dir), r))
+}
+
+fn persist(path: &Path, r: &Room) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    tmp.write_all(&serde_json::to_vec(r)?)?;
+    tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
 

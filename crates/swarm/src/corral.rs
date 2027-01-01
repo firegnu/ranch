@@ -38,6 +38,11 @@ fn query(name: &str) -> Result<Option<Value>> {
     Ok(Some(data))
 }
 
+pub(crate) fn advisor(name: &str) -> Option<(String, String)> {
+    let data = query(name).ok()??;
+    (data["state"] != "exiting").then(|| (name.into(), data["instance"].as_str().unwrap().into()))
+}
+
 pub(crate) fn check_parent(r: &Room) -> Result<()> {
     if let Some(instance) = &r.opener_instance {
         let Some(parent) = query(&r.opened_by)? else {

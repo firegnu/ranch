@@ -2,9 +2,8 @@
 //! and share the write lock so stop, delivery and the meeting handoff agree.
 use crate::{
     Actor, Options, Result,
-    board::{self, Member, Message, Phase, Room, awake, now},
-    corral::{self, Status},
-    denied, postman,
+    board::{self, CHIEF, Member, Message, Phase, Question, Room, awake, now},
+    corral, denied, postman,
 };
 use serde_json::{Value, json};
 use std::{
@@ -18,7 +17,7 @@ fn groups(dir: &Path, root: &Room) -> impl Iterator<Item = PathBuf> {
     (1..=root.group_count.unwrap()).map(move |n| dir.join(format!("g{n}")))
 }
 
-fn meeting(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn meeting(dir: &Path) -> Option<PathBuf> {
     let top = dir.join("top");
     top.join("state.json").is_file().then_some(top)
 }
@@ -82,7 +81,10 @@ fn open_group(dir: &Path) -> Result<()> {
         if !stopped && i + 1 == group.members.len() && !postman::can_continue(&group) {
             group.finish("failed");
         }
-        board::save(dir, &group)?;
+        if board::save(dir, &group).is_err() {
+            // Keep even the last in-flight start available to close.
+            board::fail_group(dir, &mut group)?;
+        }
         drop(lock);
         if reclaim {
             corral::close(&group.members[i..=i]);
@@ -93,12 +95,34 @@ fn open_group(dir: &Path) -> Result<()> {
 }
 
 pub(crate) fn run(dir: &Path, root: &Room, who: &Actor, options: &Options) -> Result<()> {
+    let chief = &root.members[0];
     thread::scope(|scope| {
-        let workers: Vec<_> = groups(dir, root)
-            .map(|path| scope.spawn(move || open_group(&path)))
+        let mut workers: Vec<_> = groups(dir, root)
+            .map(|path| (path.clone(), scope.spawn(move || open_group(&path))))
             .collect();
-        for worker in workers {
-            worker.join().unwrap()?;
+        while !workers.is_empty() {
+            while let Some(i) = workers.iter().position(|(_, worker)| worker.is_finished()) {
+                let (path, worker) = workers.swap_remove(i);
+                if !matches!(worker.join(), Ok(Ok(()))) {
+                    let _lock = board::write_lock(dir)?;
+                    board::fail_group(&path, &mut board::read_state(&path)?)?;
+                }
+            }
+            if workers.is_empty() {
+                break;
+            }
+            let status = corral::status(&chief.agent, &chief.instance);
+            {
+                let _lock = board::write_lock(dir)?;
+                let mut root = board::read_state(dir)?;
+                if root.done() {
+                    break;
+                }
+                root.elapsed = (awake() - root.started_tick) as u64;
+                postman::observe(&mut root, &[status]);
+                board::save(dir, &root)?;
+            }
+            thread::sleep(Duration::from_millis(500));
         }
         Ok::<_, crate::Error>(())
     })?;
@@ -106,13 +130,13 @@ pub(crate) fn run(dir: &Path, root: &Room, who: &Actor, options: &Options) -> Re
     if board::read_state(dir)?.done() {
         return Ok(());
     }
-    let chief = &root.members[0];
     let status = corral::status(&chief.agent, &chief.instance);
     let lock = board::write_lock(dir)?;
     let mut root = board::read_state(dir)?;
     if root.done() {
         return Ok(());
     }
+    postman::observe(&mut root, &[status]);
     let mut completed = Vec::new();
     for path in groups(dir, &root) {
         let group = board::read_state(&path)?;
@@ -120,11 +144,11 @@ pub(crate) fn run(dir: &Path, root: &Room, who: &Actor, options: &Options) -> Re
             completed.push(group);
         }
     }
-    if completed.is_empty() || matches!(status, Status::Gone | Status::Failed) {
-        return finish(dir, &mut root, "failed", None);
-    }
     if completed.len() == 1 {
-        return finish(dir, &mut root, "done", completed[0].conclusion());
+        return finish(dir, &mut root, "done", completed[0].conclusion(), &[]);
+    }
+    if completed.is_empty() || !root.members[0].active() {
+        return finish(dir, &mut root, "failed", None, &[]);
     }
 
     let top = dir.join("top");
@@ -152,29 +176,41 @@ pub(crate) fn run(dir: &Path, root: &Room, who: &Actor, options: &Options) -> Re
         };
         board::write_message(&top, &mut meeting, msg)?;
     }
-    meeting.members.push(chief.clone());
+    meeting.members.push(root.members[0].clone());
     board::save(&top, &meeting)?;
     root.phase = Phase::Meeting;
     board::save(dir, &root)?;
     drop(lock);
 
-    postman::discuss(&top, 1)?;
+    run_meeting(dir, 1)
+}
+
+pub(crate) fn run_meeting(dir: &Path, round: usize) -> Result<()> {
+    let top = dir.join("top");
+    postman::discuss(&top, round)?;
     let _lock = board::write_lock(dir)?;
     let mut root = board::read_state(dir)?;
-    if !root.done() {
+    if !root.done() && root.current().number == round {
         let meeting = board::read_state(&top)?;
         finish(
             dir,
             &mut root,
-            meeting.first.end_reason.as_deref().unwrap(),
+            meeting.current().end_reason.as_deref().unwrap(),
             None,
+            &[],
         )?;
     }
     Ok(())
 }
 
 // Called under the shared lock, together with the chief's final submission.
-pub(crate) fn finish(dir: &Path, root: &mut Room, reason: &str, text: Option<&str>) -> Result<()> {
+pub(crate) fn finish(
+    dir: &Path,
+    root: &mut Room,
+    reason: &str,
+    text: Option<&str>,
+    questions: &[Question],
+) -> Result<()> {
     if let Some(text) = text {
         let mut missing = Vec::new();
         for path in groups(dir, root) {
@@ -183,11 +219,15 @@ pub(crate) fn finish(dir: &Path, root: &mut Room, reason: &str, text: Option<&st
                 missing.push(group.id.split_once('/').unwrap().1.to_owned());
             }
         }
-        root.first.conclusion = Some(if missing.is_empty() {
-            text.into()
-        } else {
-            format!("未谈成的组：{}\n{text}", missing.join("、"))
-        });
+        let mut report = String::new();
+        if !missing.is_empty() {
+            report.push_str(&format!("未谈成的组：{}\n", missing.join("、")));
+        }
+        for q in questions.iter().filter(|q| q.answer.is_none()) {
+            report.push_str(&format!("第 {} 问未答：{}\n", q.n, q.text));
+        }
+        report.push_str(text);
+        root.current_mut().conclusion = Some(report);
     }
     root.elapsed = (awake() - root.started_tick) as u64;
     root.finish(reason);
@@ -221,8 +261,14 @@ pub(crate) fn check(dir: &Path, who: &Actor, target: Option<&Path>) -> Result<()
 
 pub(crate) fn destination(dir: &Path, who: &Actor) -> Result<PathBuf> {
     if let Some(top) = meeting(dir)
-        && board::read_state(&top)?.participant(who).is_some()
+        && let meeting = board::read_state(&top)?
+        && let Some(i) = meeting.participant(who)
     {
+        if let Some(group) = meeting.waiting.and_then(|w| w.group)
+            && meeting.members[i].id == group
+        {
+            return Ok(dir.join(group));
+        }
         return Ok(top);
     }
     let home = home_board(dir, who)?;
@@ -234,15 +280,20 @@ pub(crate) fn destination(dir: &Path, who: &Actor) -> Result<PathBuf> {
     Ok(home)
 }
 
-fn brief(path: &Path) -> Result<Value> {
-    let r = board::load(path)?;
-    let members: Vec<_> = r.members.iter().map(|m| json!({
-        "id":m.id,"role":m.role(),"kind":m.kind(),"agent":m.agent,"state":m.state,"problem":m.problem
-    })).collect();
+fn brief(path: &Path, r: &Room) -> Result<Value> {
+    let members: Vec<_> = r.members.iter().map(|m| {
+        if m.id == CHIEF {
+            return m.public();
+        }
+        json!({"id":m.id,"role":m.role(),"kind":m.kind(),"agent":m.agent,"state":m.state,"problem":m.problem})
+    }).collect();
+    // Only the parent stores the meeting's conclusion.
+    let has_conclusion = r.conclusion().is_some()
+        || (r.is_meeting() && r.first.end_reason.as_deref() == Some("done"));
     Ok(
-        json!({"id":r.id,"phase":r.phase,"end_reason":r.first.end_reason,
-        "postman":board::postman(path,&r)?,"started_at":r.first.started_at,"ended_at":r.first.ended_at,
-        "last_n":r.messages.len(),"has_conclusion":r.first.end_reason.as_deref()==Some("done"),"members":members}),
+        json!({"id":r.id,"phase":r.phase,"end_reason":r.end_reason(),
+        "postman":board::postman(path,r)?,"started_at":r.first.started_at,"ended_at":r.current().ended_at,
+        "last_n":r.messages.len(),"has_conclusion":has_conclusion,"members":members}),
     )
 }
 
@@ -253,13 +304,24 @@ pub(crate) fn overview(dir: &Path, root: &Room) -> Result<Value> {
     }
     out["groups"] = Value::Array(
         groups(dir, root)
-            .map(|path| brief(&path))
+            .map(|path| brief(&path, &board::load(&path)?))
             .collect::<Result<_>>()?,
     );
-    out["meeting"] = meeting(dir)
-        .map(|path| brief(&path))
-        .transpose()?
-        .unwrap_or_default();
+    if let Some(path) = meeting(dir) {
+        let top = board::load(&path)?;
+        out["meeting"] = brief(&path, &top)?;
+        out["head"] = top.members.last().unwrap().public();
+        out["questions"] = json!(top.questions);
+        out["waiting_for"] = json!(
+            top.waiting
+                .map(|w| w.group.unwrap_or_else(|| "question".into()))
+        );
+    } else {
+        out["meeting"] = Value::Null;
+        out["head"] = root.members[0].public();
+        out["questions"] = json!([]);
+        out["waiting_for"] = Value::Null;
+    }
     Ok(out)
 }
 
@@ -274,6 +336,16 @@ pub(crate) fn summary(dir: &Path, root: &Room) -> Result<Value> {
     names.push(root.members[0].id.clone());
     summary["members"] = json!(names);
     summary["groups"] = json!(root.group_count);
+    let open = if let Some(path) = meeting(dir) {
+        board::read_state(&path)?
+            .questions
+            .iter()
+            .filter(|q| q.state == "waiting")
+            .count()
+    } else {
+        0
+    };
+    summary["open_questions"] = json!(open);
     Ok(summary)
 }
 
@@ -295,7 +367,7 @@ pub(crate) fn watch(dir: &Path) -> Result<Value> {
         )];
         for path in groups(dir, &root).chain(meeting(dir)) {
             let r = board::load(&path)?;
-            let outcome = if r.first.end_reason.as_deref() == Some("done") {
+            let outcome = if r.current().end_reason.as_deref() == Some("done") {
                 " · 已交结论"
             } else if r.done() {
                 " · 没谈成"
@@ -330,6 +402,9 @@ pub(crate) fn watch(dir: &Path) -> Result<Value> {
         }
         if root.done() {
             if let Some(text) = root.conclusion() {
+                if root.current().conclusion.is_none() {
+                    println!("这次追问没谈成，下面是上一份结论");
+                }
                 println!("{text}");
             }
             return Ok(Value::Null);
@@ -372,11 +447,16 @@ pub(crate) fn stop(dir: &Path, root: &mut Room) -> Result<()> {
     for path in groups(dir, root).chain(meeting(dir)) {
         let mut r = board::read_state(&path)?;
         if !r.done() {
+            if let Some(group) = r.waiting.as_ref().and_then(|w| w.group.clone()) {
+                let g = board::read_state(&dir.join(&group))?;
+                r = board::load(&path)?;
+                crate::meeting::report_group(&path, &mut r, &group, &g)?;
+            }
             r.finish("stopped");
             board::save(&path, &r)?;
         }
     }
-    finish(dir, root, "stopped", None)
+    finish(dir, root, "stopped", None, &[])
 }
 
 pub(crate) fn close(dir: &Path) -> Result<Value> {
@@ -405,6 +485,9 @@ pub(crate) fn close(dir: &Path) -> Result<Value> {
     }
     let _lock = board::write_lock(dir)?;
     root = board::read_state(dir)?;
+    if !root.done() {
+        return Err(denied("还在讨论，解散前请先 stop"));
+    }
     if root.phase == Phase::Closed {
         return Err(denied("本场已解散，只能查看"));
     }

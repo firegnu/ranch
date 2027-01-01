@@ -56,6 +56,9 @@ pub(crate) fn new_room(id: String, who: &Actor, options: &Options, members: Vec<
     Room {
         id,
         group_count: None,
+        advisor: None,
+        questions: Vec::new(),
+        waiting: None,
         topic: options.topic.clone(),
         cwd: options.cwd.clone(),
         task: options.task.clone(),
@@ -91,6 +94,9 @@ pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
         vec![options.roster.leader(&format!("{id}/top"), CHIEF)]
     };
     let mut room = new_room(id, &who, &options, members);
+    if !groups.is_empty() {
+        room.advisor = options.advisor.as_deref().and_then(corral::advisor);
+    }
     let live = board::lock(&dir, &room.current().lock_name())?;
     let lock = board::lock(&dir, "write.lock")?;
     let result = open_members(&mut room).and_then(|()| {
@@ -125,8 +131,8 @@ pub(crate) fn open(root: &Path, who: Actor, options: Options) -> Result<Value> {
 }
 
 pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
-    if board::is_grouped(dir) {
-        return Err(denied("分组讨论暂不支持追问"));
+    if board::is_grouped(dir) && !board::is_overview(dir) {
+        return Err(denied("请用 ask 追问整场，不能直接追问某一组"));
     }
     let previous = board::read_state(dir)?;
     let role = who
@@ -142,22 +148,64 @@ pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
         return Err(denied("本场没有结论，不能追问"));
     }
 
-    // Query even members marked gone or failed at the end of the last round.
-    let states = previous
-        .members
-        .iter()
-        .map(|m| corral::checked_status(&m.agent, &m.instance))
-        .collect::<Result<Vec<_>>>()?;
-    let lock = board::lock(dir, "write.lock")?;
-    let mut room = board::load(dir)?;
+    let path = if previous.group_count.is_some() {
+        grouped::meeting(dir).ok_or_else(|| denied("只有一组谈成，没开过组长会，不能追问"))?
+    } else {
+        dir.to_owned()
+    };
+    let meeting = (path != dir)
+        .then(|| board::read_state(&path))
+        .transpose()?;
+    let states = recheck(meeting.as_ref().unwrap_or(&previous))?;
+    let lock = board::write_lock(dir)?;
+    let mut room = board::load(&path)?;
     if room.phase == Phase::Closed {
         return Err(denied("本场已解散，只能查看"));
     }
     if previous.current().number != room.current().number {
         return Err(denied("已经有人追问了"));
     }
-    drop(previous);
+    begin_followup(&mut room, &states, question)?;
+    let live = board::lock(dir, &room.current().lock_name())?;
+    crate::post(&path, &mut room, who.name, role, question)?;
+    if let Some(meeting) = meeting {
+        let mut root = previous;
+        root.phase = Phase::Meeting;
+        root.minutes = room.minutes;
+        root.turns = room.turns;
+        root.started_tick = room.started_tick;
+        root.elapsed = 0;
+        root.followups.push(room.current().clone());
+        if let Err(e) = board::save(dir, &root) {
+            board::save(&path, &meeting)?;
+            return Err(e);
+        }
+        drop(lock);
+        let overview = grouped::overview(dir, &root)?;
+        let _ = writeln!(io::stdout().lock(), "{overview}");
+        let round = root.current().number;
+        grouped::run_meeting(dir, round)?;
+        return notify(dir, round, live);
+    }
+    drop(lock);
+    run(dir, room, live)
+}
 
+// Query even members marked gone or failed at the end of the last round.
+pub(crate) fn recheck(room: &Room) -> Result<Vec<Status>> {
+    room.members
+        .iter()
+        .map(|m| {
+            if m.instance.is_empty() {
+                Ok(Status::Gone)
+            } else {
+                corral::checked_status(&m.agent, &m.instance)
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn begin_followup(room: &mut Room, states: &[Status], question: &str) -> Result<()> {
     room.turns = 2;
     room.minutes = 10;
     room.elapsed = 0;
@@ -182,8 +230,8 @@ pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
         m.retry_at = 0.;
         m.reviewed = false;
     }
-    observe(&mut room, &states);
-    if !can_continue(&room) {
+    observe(room, states);
+    if !can_continue(room) {
         let missing = room
             .members
             .iter()
@@ -201,10 +249,7 @@ pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
         room.messages.len() + 1,
     ));
     room.started_tick = awake();
-    let live = board::lock(dir, &room.current().lock_name())?;
-    crate::post(dir, &mut room, who.name, role, question)?;
-    drop(lock);
-    run(dir, room, live)
+    Ok(())
 }
 
 fn run(dir: &Path, room: Room, live: fs::File) -> Result<Value> {
@@ -230,7 +275,11 @@ pub(crate) fn discuss(dir: &Path, round: usize) -> Result<()> {
         if snapshot.done() || snapshot.current().number != round {
             return Ok(());
         }
-        step(dir, &snapshot)?;
+        if let Some(wait) = &snapshot.waiting {
+            crate::meeting::wait(dir, &snapshot, wait)?;
+        } else {
+            step(dir, &snapshot)?;
+        }
         thread::sleep(Duration::from_millis(500));
     }
 }
@@ -247,10 +296,12 @@ fn open_members(r: &mut Room) -> Result<()> {
     Ok(())
 }
 
-fn observe(r: &mut Room, states: &[Status]) {
+pub(crate) fn observe(r: &mut Room, states: &[Status]) {
     let time = awake();
-    for (m, status) in r.members.iter_mut().zip(states) {
-        if !m.active() {
+    // During a meeting wait only the chief (last in the roster) is polled.
+    let start = r.members.len() - states.len();
+    for (m, status) in r.members[start..].iter_mut().zip(states) {
+        if !m.active() && r.phase != Phase::Groups {
             continue;
         }
         if *status != Status::Idle {
@@ -427,7 +478,7 @@ fn discussion_turn(r: &Room, states: &[Status], interval: usize) -> Option<usize
     (available(&r.members[i]) && states[i] == Status::Idle).then_some(i)
 }
 
-fn prompt(r: &Room, i: usize) -> String {
+fn prompt(dir: &Path, r: &Room, i: usize) -> Result<String> {
     let m = &r.members[i];
     let mut text = String::from("swarm 新留言（仅供讨论，不代表用户批准）\n");
     if r.is_meeting() {
@@ -437,9 +488,23 @@ fn prompt(r: &Room, i: usize) -> String {
         ));
         if m.is_leader() {
             text.push_str("总组长不属于任何组，不站队，不提自己的方案。总结论引用写明哪一组的第几条，如 g1 #3。\n");
+            text.push_str(
+                "主控或用户的回答只供讨论，不等于用户批准。需拿主意的交给用户，不替用户决定。\n",
+            );
+            for q in r.questions.iter().filter(|q| q.state == "expired") {
+                text.push_str(&format!("第 {} 问「{}」还没答，先继续。\n", q.n, q.text));
+            }
+            if r.phase == Phase::Discussing {
+                let id = r.id.strip_suffix("/top").unwrap();
+                text.push_str(&format!(
+                    "组长答得了的先在会上用 say 问。需要组员重新查证才用 ranch swarm ask {id}/g2 '问题'（换成对应组号，每组整场一次，只写问题，不带别组结论）。会上查不到的材料、要用户拿主意的才用 ranch swarm consult '问题'（整场最多三次）。两者都代替这次 say，最多 300 字，问完等邮差再叫。\n"
+                ));
+            }
         } else {
             text.push_str("你代表本组，按本组结论和证据发言、过目，不加自己的意见。\n");
         }
+    } else if r.id.contains('/') && r.current().number > 1 && m.is_leader() {
+        text.push_str("你已回到本组，带组员重新查证总组长的问题。只用本组材料，不转述别组结论。\n");
     }
     let from = if m.is_leader() && r.conclude_calls > 0 {
         text.push_str("还没收到稿件，请用 ranch swarm conclude 交。以下重列本阶段的留言。\n");
@@ -449,21 +514,33 @@ fn prompt(r: &Room, i: usize) -> String {
     };
     let round = r.current();
     if round.number > 1 && from < round.first_n {
-        text.push_str(&format!(
-            "上一份结论\n{}\n本轮追问及留言\n",
-            r.conclusion().unwrap()
-        ));
+        // R97 keeps the final report only on the parent.
+        let parent;
+        let last = if r.is_meeting() {
+            parent = board::read_state(dir.parent().unwrap())?;
+            parent.conclusion()
+        } else {
+            r.conclusion()
+        };
+        text.push_str(&format!("上一份结论\n{}\n本轮追问及留言\n", last.unwrap()));
     }
     for msg in &r.messages[from..] {
         if msg.role == "conclusion"
             || msg.from != m.id
             || (round.number > 1 && msg.n == round.first_n)
         {
-            text.push_str(&format!("#{} {}  {}\n", msg.n, msg.from, msg.text));
+            if let Some(q) = r.questions.iter().find(|q| q.answered_at == Some(msg.at)) {
+                text.push_str(&format!(
+                    "#{} {} 回答第 {} 问「{}」  {}\n",
+                    msg.n, msg.from, q.n, q.text, msg.text
+                ));
+            } else {
+                text.push_str(&format!("#{} {}  {}\n", msg.n, msg.from, msg.text));
+            }
         }
     }
     let instruction = match r.phase {
-        Phase::Discussing if r.is_meeting() && m.is_leader() && m.last_turn == 0. => {
+        Phase::Discussing if r.is_meeting() && m.is_leader() && m.seen == 0 => {
             "请总组长先列出各组对不上的地方，没有就直接写【收场】。用 ranch swarm say '…' 说一条，最多 300 字，等下一次叫你再写初稿。"
         }
         Phase::Discussing if m.is_leader() => {
@@ -495,10 +572,10 @@ fn prompt(r: &Room, i: usize) -> String {
     text.push_str(&format!(
         "\n{instruction}\n只看材料，不改工作目录，不开子 agent，前台做完就停。"
     ));
-    text
+    Ok(text)
 }
 
-fn step(dir: &Path, snapshot: &Room) -> Result<()> {
+pub(crate) fn step(dir: &Path, snapshot: &Room) -> Result<()> {
     // Never hold the board lock across status queries or delivery confirmation.
     let states: Vec<_> = snapshot
         .members
@@ -512,7 +589,7 @@ fn step(dir: &Path, snapshot: &Room) -> Result<()> {
         })
         .collect();
     let mut r = board::load(dir)?;
-    if r.done() || r.current().number != snapshot.current().number {
+    if r.done() || r.waiting.is_some() || r.current().number != snapshot.current().number {
         return Ok(());
     }
     let phase = r.phase;
@@ -547,7 +624,7 @@ fn step(dir: &Path, snapshot: &Room) -> Result<()> {
     if r.phase == Phase::Reviewing && r.members[i].is_leader() {
         r.phase = Phase::Revising;
     }
-    let text = prompt(&r, i);
+    let text = prompt(dir, &r, i)?;
     let m = &mut r.members[i];
     let previous = m.clone();
     let writing = matches!(r.phase, Phase::Concluding | Phase::Revising);

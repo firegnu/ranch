@@ -2,6 +2,7 @@
 mod board;
 mod corral;
 mod grouped;
+mod meeting;
 mod postman;
 mod roster;
 
@@ -20,9 +21,9 @@ const USAGE: &str = "用户点名才开。agent 可以建议，不能自己决�
 各家免确认、不套沙箱。只看材料、不改文件只写在说明里，程序拦不住。
 ranch swarm guide
 ranch swarm plan (--with <名单> | --roster <文件或 ->)
-ranch swarm start <题目> (--with claude:2,codex | --roster <文件或 ->) [--cwd <目录>] [--task <编号>] [--turns 4] [--minutes 20]
+ranch swarm start <题目> (--with claude:2,codex | --roster <文件或 ->) [--cwd <目录>] [--task <编号>] [--advisor <corral 名字>] [--turns 4] [--minutes 20]
   也可以用 --file <题目.md> 代替题目。人数范围见 kinds，超过 max 自动分组，另加 Claude Code 组长和总组长。
-  plan 只预览名单。分组后用 场号/g1 看第一组，场号/top 看组长会。分组场暂不支持追问，只能整场解散。
+  plan 只预览名单。分组后用 场号/g1 看第一组，场号/top 看组长会。用户只能整场追问和解散。
   --with 每种写一次，省略数量为 1。--roster 读 JSON，- 从标准输入读。
   例如 {\"members\":[{\"kind\":\"claude\",\"count\":2,\"model\":\"sonnet\"}],\"leader\":{\"effort\":\"high\"}}
   start、show 和 ls 都返回 cwd 和 task，没写 --task 时 task 为 null。解散后仍可查。
@@ -33,6 +34,11 @@ ranch swarm show [<场>] [--after N]
 ranch swarm tell [<场>] <话>
 ranch swarm ask [<场>] <问题>
   有结论、还没解散时可追问。开场的 agent 只在用户要求追问时用。
+ranch swarm ask <场>/g2 <问题>
+ranch swarm consult <问题>
+  组长会讨论时总组长可用一次发言让某组再谈，或问主控或用户。每组最多再谈一次，往上问整场最多三次。
+ranch swarm answer [<场>] <编号> <回答>
+  用户或 --advisor 指定的主控回答。回答不代表用户批准。
 ranch swarm stop [<场>]
 ranch swarm close [<场>]
 ranch swarm ls
@@ -140,6 +146,22 @@ fn execute(args: &[&str]) -> Result<Value> {
                 postman::open(&root, who, Options::parse(rest)?)
             }
         }
+        ["consult", question] => meeting::question(&root, &who, None, question),
+        ["ask", target, question] if who.room().is_some() && target.contains('/') => {
+            meeting::question(&root, &who, Some(target), question)
+        }
+        ["answer", ids @ .., n, answer] => {
+            who.check(&root, None)?;
+            let n = n
+                .parse::<usize>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| usage("请指定正整数问题编号"))?;
+            if answer.trim().is_empty() {
+                return Err(usage("请写回答"));
+            }
+            meeting::answer(&select(&root, ids)?, &who, n, answer)
+        }
         ["ask" | "__ask", rest @ ..] => {
             who.check(&root, None)?;
             if args[0] == "ask" {
@@ -162,7 +184,7 @@ fn execute(args: &[&str]) -> Result<Value> {
                 if !board::is_overview(&dir) {
                     return Err(missing("找不到这一场"));
                 }
-                return postman::ask(&dir, who, question);
+                return Err(denied("请用 ask 追问整场，不能直接追问组长会"));
             }
             postman::ask(&select(&root, ids)?, who, question)
         }
@@ -338,6 +360,9 @@ fn tell(dir: &Path, r: &mut Room, who: &Actor, text: &str) -> Result<Value> {
     if text.contains("@组长 收场吧") || (r.is_meeting() && text.contains("@总组长 收场吧"))
     {
         r.wrap = true;
+        if r.waiting.as_ref().is_some_and(|w| w.group.is_none()) {
+            r.resume();
+        }
     }
     post(dir, r, who.name.clone(), role, text)
 }
@@ -380,7 +405,13 @@ fn conclude(dir: &Path, r: &mut Room, i: usize, text: &str) -> Result<Value> {
     } else {
         if r.is_meeting() {
             let parent = dir.parent().unwrap();
-            grouped::finish(parent, &mut board::read_state(parent)?, "done", Some(text))?;
+            grouped::finish(
+                parent,
+                &mut board::read_state(parent)?,
+                "done",
+                Some(text),
+                &r.questions,
+            )?;
         } else {
             r.current_mut().conclusion = Some(text.into());
         }
@@ -406,6 +437,7 @@ struct Options {
     topic: String,
     cwd: String,
     task: Option<String>,
+    advisor: Option<String>,
     roster: roster::Roster,
     turns: u32,
     minutes: u32,
@@ -415,12 +447,14 @@ impl Options {
     fn parse(args: &[&str]) -> Result<Self> {
         let mut args = args.iter().copied();
         let (mut topic, mut file, mut cwd, mut task) = (None, None, None, None);
+        let mut advisor = None;
         let (mut names, mut roster, mut turns, mut minutes) = (None, None, None, None);
         while let Some(arg) = args.next() {
             let slot = match arg {
                 "--file" => &mut file,
                 "--cwd" => &mut cwd,
                 "--task" => &mut task,
+                "--advisor" => &mut advisor,
                 "--with" => &mut names,
                 "--roster" => &mut roster,
                 "--turns" => &mut turns,
@@ -448,6 +482,9 @@ impl Options {
         if task.is_some_and(|s| s.trim().is_empty()) {
             return Err(usage("--task 不能为空"));
         }
+        if advisor.is_some_and(|s| s.trim().is_empty() || s.starts_with('-')) {
+            return Err(usage("--advisor 需要 corral 名字"));
+        }
         let cwd = fs::canonicalize(cwd.unwrap_or("."))?;
         if !cwd.is_dir() {
             return Err(usage("--cwd 应指定目录"));
@@ -462,6 +499,7 @@ impl Options {
             topic,
             cwd: cwd.to_string_lossy().into_owned(),
             task: task.map(String::from),
+            advisor: advisor.map(String::from),
             roster,
             turns: number(turns.unwrap_or("4"))?,
             minutes: number(minutes.unwrap_or("20"))?,
