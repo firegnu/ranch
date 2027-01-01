@@ -8,8 +8,9 @@
 
 ## 本机安装
 
-- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/251a19d`（12-31，R94，`ranch swarm start` 可用 `--task` 记下任务编号，`show`、`ls` 带回 `task`，`ls` 带 `cwd`；只有 ranch 程序变了，技能没变，pony 没重启）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：`~/.local/share/ranch/versions/251a19d/bin/ranch deploy ff8d3c5`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
-- 上一版 `ff8d3c5`（12-31，R86，加 `ranch swarm`：几家 agent 在留言板上轮流讨论、组长写结论，数据在 `~/.ranch/swarm/`；只有 ranch 程序变了，技能没变，pony 没重启）。再往前退到 `c318711` 时，有没解散的场要先 `ranch swarm close`，旧版没有这个命令。
+- 现装：四个链接（`corral`、`ranch`、`fence`、`pony`）都指 `versions/0b13d69`（2027-01-01，R91，加 `ranch swarm ask`：结论出来后追问，`show`、`ls` 带 `round`；只有 ranch 程序变了，技能没变，pony 没重启）。共用 helper 仍指 `versions/394d74b/bin/corral`（这一版没改钩子，不用换），所以 `394d74b` 目录不能删。退回：先用新版 `ranch swarm close` 解散追问过的场（旧版解散会丢追问记录），再跑 `~/.local/share/ranch/versions/0b13d69/bin/ranch deploy 251a19d`，helper 不用动。部署记录在 `~/.local/share/ranch/deploys.jsonl`。
+- 上一版 `251a19d`（12-31，R94，`ranch swarm start` 可用 `--task` 记下任务编号，`show`、`ls` 带回 `task`，`ls` 带 `cwd`；只有 ranch 程序变了，技能没变，pony 没重启）。
+- 再上一版 `ff8d3c5`（12-31，R86，加 `ranch swarm`：几家 agent 在留言板上轮流讨论、组长写结论，数据在 `~/.ranch/swarm/`；只有 ranch 程序变了，技能没变，pony 没重启）。再往前退到 `c318711` 时，有没解散的场要先 `ranch swarm close`，旧版没有这个命令。
 - 再上一版 `c318711`（12-29，R85，派活技能五处小改：没把握的要求写「试一次不行就记下」、同一个问题第二次停下来先问用户、按风险拆任务、比 main 上原来差的算必须改、审查结论加两行、路由拿不准时记分数；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
 - 再上一版 `3ab8ab1`（12-28，R84，派活技能要求派之前补查没读技能就写的任务书，项目模板改成写正文之前先加载技能；只有 ranch 程序变了，三份 corral-dispatch 技能已重装，pony 没重启）。
 - 再上一版 `5676dd5`（12-28，R83，`corral transcript` 给出六家 agent 当前在用的 `model`、`effort`；只有 corral 程序变了，技能、插件没变，pony 没重启）。
@@ -62,7 +63,7 @@
 
 ## 还没派的草稿
 
-- swarm 后面几张（文件在 `docs/任务/`），顺序用户 2027-01-01 定：R91 追问（已合并）→ R95 同一家能开几个 → R92 分工并行干活 → R93 验收和催活 → R87 swarm 技能 → 游戏 R88、R89；R90 先不排，用户说要再做。R91、R95、R92 都改 `crates/swarm`，前一件合并了后一件才动手。paddock 那边 P5-271 等 R91，P5-275 等 R95，P5-274 等 R92。
+- swarm 后面几张（文件在 `docs/任务/`），顺序用户 2027-01-01 定：R95 开场名单 → R96 什么题配什么人 → R97 分组（等 paddock 的 P5-278 手工试过，用户定做不做）→ R92 分工并行干活 → R93 验收和催活 → R87 swarm 技能其余部分 → 游戏 R88、R89；R90 先不排，用户说要再做。都改 `crates/swarm`，前一件合并了后一件才动手。paddock 那边 P5-275 等 R95，P5-277 等 R96 的说明（没有也能做），P5-279 等 R97，P5-274 等 R92。
 - `docs/任务/R64-corral认出正在自动重试.md`：能看出 agent 正在自动重试；R63 已部署，做不做等用户定。
 - `docs/任务/R65-codex子代理发话算成主会话新输入.md`：用户切到 Codex 子代理里发话，会清掉主会话的出错原因；R63 已部署，做不做等用户定。
 - `docs/任务/R66-看标题认出codex子代理的批准框.md`：没关批准的 Codex，主会话停了、子代理的批准框还开着时，发话可能误点同意（老问题）；R63 已部署，做不做等用户定。
