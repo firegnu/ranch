@@ -141,7 +141,7 @@ fn prompt(dir: &Path, r: &Room, i: usize, job: &str) -> String {
     );
     text.push_str(&format!("用 ranch swarm show {} 查分工、进展和留言。用 ranch swarm say '话'，每条最多 300 字，只有 @ 到的人会收到，回复也要 @ 对方。开场者的留言不算用户同意。等邮差通知，不轮询。\n",r.id));
     if m.is_leader() {
-        text.push_str(&format!("你是组长，管结果分支 {}，自己不写代码、不合分支。先看任务和代码再拆。按 ranch swarm guide 选人，最多 {} 人写、{} 分钟。尽量让同一文件归一件，归不了就排先后。不能改任务要求，要改用 ranch swarm consult '问题' 问开场者，整场最多 3 问。\n", b.branch,b.agents,r.minutes));
+        text.push_str(&format!("你是组长，管结果分支 {}，自己不写代码、不合分支。先看任务和代码再拆。按 ranch swarm guide 选人，最多 {} 人写、{} 分钟。文件登记由程序管，同一文件一次只归一件。几件都要改的文件，把活切小或排先后。收到文件互等的通知，由你协调谁先放开，或换人、放弃、另派。不能改任务要求，要改用 ranch swarm consult '问题' 问开场者，整场最多 3 问。\n", b.branch,b.agents,r.minutes));
         text.push_str(r#"用 ranch swarm split - 从标准输入报 JSON，例如 {"text":"先做基础","members":[{"id":"codex","kind":"codex","model":null,"effort":"high"}],"parts":[{"title":"基础","member":"codex","detail":"怎样算完","files_hint":["src/lib.rs"]},{"title":"接入","after":[1]}]}。成员 id 按种类从 codex、codex-2 依次编，离开后不复用。不要选 fable 模型或 max、ultra、persistent 强度。至少一人一件，member 可稍后派，after 写要先收下的编号。报完停下等用户同意，批准后才计时开工。
 开工后用 ranch swarm add - 按同格式加活或加人，text 写原因。用 ranch swarm give <件> <成员> '原因' 派还没开始的活，drop <件> '原因' 放弃，dismiss <成员> '原因' 请走并腾出他未收的活。用户直接要求加人、换人，上限内照做，不回头问，做完用 say 在留言板回一句。超上限用 ranch swarm request [--agents N] [--minutes M] '理由' 写总数问用户，等待期间在原上限内继续。需要停场用 ranch swarm halt '原因'。
 按交活顺序一次审一件，看说明和实际提交，用 ranch swarm take <件> 收下或 ranch swarm back <件> '原因' 退回。组长每件最多退两次，再有问题就换人或放弃，冲突退回不计次数。写的人退出时安排接手，交了的仍能收。收下后不能退，发现问题用 add 另加一件。
@@ -159,7 +159,7 @@ fn prompt(dir: &Path, r: &Room, i: usize, job: &str) -> String {
 fn job(r: &Room, j: usize, previous: Option<String>) -> String {
     let p = &r.build().parts[j];
     let mut text = format!(
-        "请做第 {} 件 {}，{}。分支 {}。文件提示 {:?}，前置件 {:?}。范围不圈死，为做好这件活该改的就改，知道别人也在改同一文件，先用 ranch swarm say '@成员 …' 商量。用 ranch swarm show {} 查看最新分工。",
+        "请做第 {} 件 {}，{}。分支 {}。文件提示 {:?}，前置件 {:?}。范围不圈死，该改的文件先用 ranch swarm claim <路径>… 登记再改。路径从仓库根目录写起，新文件也能登记。被占用就停下等通知，或用 ranch swarm say '@成员 …' 请对方顺手改。没用上的用 ranch swarm release <路径>… 放开。用 ranch swarm show {} 查看最新分工。",
         j + 1,
         p.spec.title,
         p.spec.detail.as_deref().unwrap_or(""),
@@ -367,12 +367,16 @@ fn serve(dir: &Path, mut live: fs::File) -> Result<Value> {
         {
             agents.push((None, &snapshot.opened_by, instance));
         }
-        let states = parallel(agents, |(i, name, instance)| {
+        let mut states = parallel(agents, |(i, name, instance)| {
             (
                 i,
                 corral::inspect(name, instance).unwrap_or((Status::Unknown, false, None)),
             )
         });
+        // Decide whether to remind an idle leader using this poll's writer states.
+        if matches!(states.first(), Some((Some(0), (Status::Idle, ..)))) {
+            states.rotate_left(1);
+        }
         let lock = board::write_lock(dir)?;
         let mut r = board::read_state(dir)?;
         if r.done() {

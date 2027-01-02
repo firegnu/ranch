@@ -78,7 +78,7 @@ impl Build {
         String::from_utf8(out.stdout).unwrap()
     }
 
-    fn run(&self, actor: &str, args: &[&str], input: &str, code: i32) -> Value {
+    fn invoke(&self, actor: &str, args: &[&str], input: &str) -> std::process::Output {
         let exe = std::env::current_exe().unwrap();
         let mut cmd = self.command(&exe.parent().unwrap().parent().unwrap().join("ranch"));
         if actor == "main" {
@@ -96,7 +96,11 @@ impl Build {
             .spawn()
             .unwrap();
         p.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-        let out = p.wait_with_output().unwrap();
+        p.wait_with_output().unwrap()
+    }
+
+    fn run(&self, actor: &str, args: &[&str], input: &str, code: i32) -> Value {
+        let out = self.invoke(actor, args, input);
         assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
         serde_json::from_slice(&out.stdout).unwrap()
     }
@@ -226,6 +230,235 @@ impl Build {
         self.until(|r| r["members"][0]["state"] == "waiting");
         self.advance(61);
     }
+
+    fn two_writers() -> Self {
+        let b = Self::with_opener("idle");
+        b.start(json!({"text":"两件一起做",
+            "members":[{"kind":"pi","id":"pi"},{"kind":"codex","id":"codex"}],
+            "parts":[{"title":"甲","member":"pi"},{"title":"乙","member":"codex"}]}));
+        b.until(|r| {
+            r["parts"][1]["state"] == "working"
+                && r["members"][0]["state"] == "thinking"
+                && b.sent("leader").contains("同意")
+        });
+        b
+    }
+}
+
+#[test]
+fn r98b_claim_race_holds_through_submission_then_requires_merging_result() {
+    let b = Build::two_writers();
+    let writers = [("pi", "out.pi", "1"), ("codex", "out.codex", "2")];
+    let [a, c] = std::thread::scope(|scope| {
+        let a = scope.spawn(|| b.invoke("pi", &["claim", "pi", "base"], ""));
+        let c = b.invoke("codex", &["claim", "codex", "base"], "");
+        [a.join().unwrap(), c]
+    });
+    let (first, second) = match (a.status.code(), c.status.code()) {
+        (Some(0), Some(4)) => (0, 1),
+        (Some(4), Some(0)) => (1, 0),
+        _ => panic!("{a:?} {c:?}"),
+    };
+    let (owner, dir, n) = writers[first];
+    let (other, next, m) = writers[second];
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["parts"][first]["files"].as_array().unwrap().len(), 2);
+    assert_eq!(s["parts"][second]["files"], json!([]));
+    assert_eq!(s["parts"][second]["waiting_for"], json!([owner]));
+    b.run(owner, &["claim", "base"], "", 0);
+    b.commit(dir, "base", "first");
+    b.run(owner, &["done", REPORT], "", 0);
+    let err = b.run(other, &["claim", "base"], "", 4);
+    let why = err["message"].as_str().unwrap();
+    assert!(why.contains("base") && why.contains(owner) && why.contains(n) && why.contains("已交"));
+    fs::write(b.path(&format!("{other}.state")), "idle").unwrap();
+    b.lead(&["take", n]);
+    let s = b.until(|_| b.sent(other).contains("base") && b.sent(other).contains("合入"));
+    assert_eq!(s["parts"][first]["files"], json!([]));
+    let stale = b.run(other, &["claim", "base"], "", 4);
+    assert!(stale["message"].as_str().unwrap().contains("result"));
+    b.git(next, &["merge", "--no-edit", "result"]);
+    b.run(other, &["claim", "base"], "", 0);
+    b.commit(next, "base", "second");
+    b.run(other, &["done", REPORT], "", 0);
+    b.lead(&["take", m]);
+    assert_eq!(b.git("out", &["show", "HEAD:base"]), "second");
+    b.lead(&["conclude"]);
+    b.close();
+}
+
+#[test]
+fn r98b_done_claims_both_rename_paths_and_preserves_blocked_commit() {
+    let b = Build::two_writers();
+    b.git("out.pi", &["mv", "base", "renamed"]);
+    b.commit("out.pi", "extra", "only pi");
+    b.run("pi", &["done", REPORT], "", 0);
+    b.commit("out.codex", "base", "second");
+    let tip = b.git("out.codex", &["rev-parse", "HEAD"]);
+    let err = b.run("codex", &["done", REPORT], "", 4);
+    assert!(err["message"].as_str().unwrap().contains("pi"));
+    assert_eq!(b.git("out.codex", &["rev-parse", "HEAD"]), tip);
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["parts"][0]["files"], json!(["base", "extra", "renamed"]));
+    assert_eq!(s["parts"][1]["waiting_for"], json!(["pi"]));
+    b.lead(&["take", "1"]);
+    b.git("out.codex", &["merge", "--no-edit", "result"]);
+    b.run("codex", &["done", REPORT], "", 0);
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["parts"][1]["files"], json!(["renamed"]));
+    assert_eq!(s["parts"][1]["waiting_for"], json!([]));
+    b.lead(&["take", "2"]);
+    assert_eq!(b.git("out", &["show", "HEAD:renamed"]), "second");
+    b.lead(&["conclude"]);
+    b.close();
+}
+
+#[test]
+fn r98b_only_unused_files_can_be_released_until_drop_or_dismissal() {
+    let b = Build::two_writers();
+    b.run("pi", &["claim", "new", "base"], "", 0);
+    b.run("pi", &["release", "base"], "", 0);
+    b.run("codex", &["claim", "base"], "", 0);
+    fs::write(b.path("out.pi/new"), "draft").unwrap();
+    b.run("pi", &["release", "new"], "", 4);
+    b.commit("out.pi", "new", "first");
+    b.run("pi", &["release", "new"], "", 4);
+    b.run("pi", &["done", REPORT], "", 0);
+    b.lead(&["back", "1", "请补检查"]);
+    b.run("codex", &["claim", "new"], "", 4);
+    b.lead(&["drop", "1", "暂缓"]);
+    b.run("codex", &["claim", "new"], "", 0);
+    b.lead(&["dismiss", "codex", "换人"]);
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["parts"][0]["files"], json!([]));
+    assert_eq!(s["parts"][1]["files"], json!([]));
+    assert!(s["parts"][1]["member"].is_null());
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
+fn r98b_claiming_another_file_preserves_waits_and_cycle_detection() {
+    let b = Build::two_writers();
+    b.run("codex", &["claim", "a.rs", "c.rs"], "", 0);
+    b.run("pi", &["claim", "a.rs"], "", 4);
+    b.run("pi", &["claim", "b.rs"], "", 0);
+    fs::write(b.path("pi.state"), "idle").unwrap();
+    b.until(|s| s["members"][1]["state"] == "waiting");
+    b.advance(61);
+    b.advance(61);
+    let s = b.run("", &["show"], "", 0);
+    assert!(b.sent("pi").is_empty(), "{}", b.sent("pi"));
+    assert_eq!(s["parts"][0]["state"], "working");
+    assert_eq!(s["parts"][0]["waiting_for"], json!(["codex"]));
+
+    b.run("pi", &["claim", "c.rs"], "", 4);
+    b.run("codex", &["claim", "b.rs"], "", 4);
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|_| b.sent("leader").contains("文件互等"));
+    let note = b.sent("leader");
+    assert!(note.contains("a.rs") && note.contains("b.rs") && note.contains("c.rs"));
+    b.run("codex", &["release", "a.rs"], "", 0);
+    let s = b.until(|_| b.sent("pi").contains("a.rs"));
+    assert_eq!(s["parts"][0]["waiting_for"], json!(["codex"]));
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
+fn r98b_cycle_alerts_leader_once_then_reminds_only_the_leader() {
+    let b = Build::two_writers();
+    b.run("pi", &["claim", "one.rs"], "", 0);
+    b.run("codex", &["claim", "two.rs"], "", 0);
+    b.run("pi", &["claim", "two.rs"], "", 4);
+    b.run("codex", &["claim", "one.rs"], "", 4);
+    b.run("codex", &["claim", "one.rs"], "", 4);
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|s| s["members"][0]["state"] == "thinking" && b.sent("leader").contains("one.rs"));
+    let alert = b.sent("leader");
+    assert!(alert.contains("pi") && alert.contains("codex") && alert.contains("two.rs"));
+    b.leader_idle_minute();
+    b.advance(2);
+    assert_eq!(b.sent("leader"), alert);
+    fs::write(b.path("pi.state"), "idle").unwrap();
+    b.until(|s| s["members"][1]["state"] == "waiting");
+    b.advance(61);
+    b.advance(2);
+    assert_eq!(b.sent("leader"), alert);
+    fs::write(b.path("codex.state"), "idle").unwrap();
+    b.until(|s| s["members"][2]["state"] == "waiting");
+    b.advance(601);
+    b.until(|s| s["members"][0]["state"] == "thinking" && b.sent("leader") != alert);
+    b.advance(61);
+    let s = b.run("", &["show"], "", 0);
+    for (i, id) in ["pi", "codex"].iter().enumerate() {
+        assert!(b.sent(id).is_empty());
+        assert_eq!(s["parts"][i]["state"], "working");
+    }
+    assert_eq!(s["parts"][0]["waiting_for"], json!(["codex"]));
+    assert_eq!(s["parts"][1]["waiting_for"], json!(["pi"]));
+    b.run("pi", &["release", "one.rs"], "", 0);
+    b.until(|_| b.sent("codex").contains("one.rs"));
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
+fn r98b_recovered_busy_writer_does_not_trigger_leader_reminders() {
+    let b = Build::with_opener("idle");
+    b.start(json!({"text":"顺着做","members":[{"kind":"pi","id":"pi"}],
+        "parts":[{"title":"甲","member":"pi"},{"title":"乙","member":"pi"}]}));
+    b.until(|_| b.sent("leader").contains("同意"));
+    fs::write(b.path("pi.state"), "blocked").unwrap();
+    b.until(|s| s["members"][1]["state"] == "needs_you");
+    b.lead(&["drop", "1", "不需要了"]);
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|s| {
+        s["members"][0]["state"] == "thinking" && b.sent("leader").contains("卡在确认框上")
+    });
+    fs::write(b.path("pi.state"), "working").unwrap();
+    b.until(|s| s["members"][1]["state"] == "thinking");
+    b.leader_idle_minute();
+    b.advance(2);
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["parts"][1]["problem"], "卡在确认框上");
+    assert_eq!(b.sent("leader").matches("卡在确认框上").count(), 1);
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
+fn r98b_stuck_part_reminds_leader_twice_with_reason() {
+    let b = Build::with_opener("idle");
+    b.start(split());
+    b.until(|_| b.sent("leader").contains("同意"));
+    fs::write(b.path("pi.failure"), r#"{"message":"额度用完"}"#).unwrap();
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|r| {
+        r["parts"][0]["state"] == "stuck"
+            && r["members"][0]["state"] == "thinking"
+            && b.sent("leader").contains("额度用完")
+    });
+    for n in 2..=3 {
+        b.leader_idle_minute();
+        b.advance(2);
+        assert_eq!(b.sent("leader").matches("额度用完").count(), n);
+    }
+    b.leader_idle_minute();
+    b.until(|r| r["members"][0]["state"] == "stuck" && b.sent("main").contains("已提醒组长两次"));
+    fs::write(b.path("main.state"), "idle").unwrap();
+
+    b.add(json!({"text":"另有一件能开工","parts":[{"title":"丁"}]}));
+    b.leader_idle_minute();
+    b.until(|_| b.sent("leader").matches("额度用完").count() == 4);
+    let sent = b.sent("leader");
+    let reminder = sent.lines().last().unwrap();
+    assert!(
+        reminder.contains("额度用完") && reminder.contains("第 4 件还没人做"),
+        "{reminder}"
+    );
+    b.run("", &["stop"], "", 0);
+    b.close();
 }
 
 #[test]

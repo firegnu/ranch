@@ -1,5 +1,6 @@
 //! A build shares the board, identities and postman lock with discussions.
 //! The leader is always member 0. After approval both lists are append-only.
+mod files;
 mod git;
 mod mail;
 mod plan;
@@ -44,6 +45,10 @@ struct Part {
     report: Option<String>,
     #[serde(flatten)]
     replies: Replies,
+    #[serde(default)]
+    files: files::Files,
+    #[serde(default)]
+    file_wait: std::collections::BTreeMap<usize, files::Files>,
     reminded: bool,
 }
 
@@ -59,6 +64,8 @@ impl Part {
             branch: None,
             report: None,
             replies: Replies::default(),
+            files: Default::default(),
+            file_wait: Default::default(),
             reminded: false,
         }
     }
@@ -68,6 +75,7 @@ impl Part {
         self.problem = problem;
         if !matches!(state, Working | Stuck) {
             self.replies = Replies::default();
+            self.file_wait.clear();
             self.reminded = false;
         }
     }
@@ -194,9 +202,9 @@ impl Build {
             m["worktree"] = json!(r.members[i].worktree);
         }
         out["parts"] = Value::Array(self.parts.iter().enumerate().map(|(i,p)|json!({
-            "n":i+1,"title":p.spec.title,"detail":p.spec.detail,"files":[],"files_hint":p.spec.files_hint,
+            "n":i+1,"title":p.spec.title,"detail":p.spec.detail,"files":p.files,"files_hint":p.spec.files_hint,
             "after":p.spec.after,"added_at":p.added_at,"member":p.spec.member,"state":p.state,
-            "problem":p.problem,"waiting_for":p.replies.waiting_for,
+            "problem":p.problem,"waiting_for":self.waiting_for(p),
             "returns":p.returns,"branch":p.branch,"report":p.report
         })).collect());
     }
@@ -251,6 +259,14 @@ impl Room {
         self.build().parts.iter().position(|p| {
             p.assigned(&self.members[i].id) && matches!(p.state, Working | Submitted | Stuck)
         })
+    }
+
+    fn working_part(&self, i: usize) -> Result<usize> {
+        let j = self.current_part(i).ok_or_else(|| denied("手上没有活"))?;
+        if !matches!(self.build().parts[j].state, Working | Stuck) {
+            return Err(denied("只能操作正在做的那一份"));
+        }
+        Ok(j)
     }
 
     fn log(&mut self, dir: &Path, from: &str, role: &str, text: String) -> Result<()> {
@@ -309,6 +325,7 @@ impl Room {
     }
 
     fn release(&mut self, j: usize, why: &str) {
+        self.free_files(j, None);
         let location = self.previous(j).unwrap_or_default();
         let reason = format!("{why}。{location}请重新安排");
         let b = self.build_mut();
@@ -367,8 +384,9 @@ impl Room {
         self.build_mut().ask = None;
         for p in &mut self.build_mut().parts {
             if !p.settled() {
-                p.state = Stopped;
-                p.replies = Replies::default();
+                let problem = p.problem.take();
+                p.set(Stopped, problem);
+                p.files.clear();
             }
         }
         // A leader running halt or conclude must be allowed to return.
@@ -463,8 +481,7 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
     let i = r.participant(who).ok_or_else(|| denied("不是本场成员"))?;
     r.writable_build(dir)?;
     let leader = r.members[i].is_leader();
-    // Rejected commands discard this snapshot. Only take persists an
-    // intermediate state, so reset its counter after the merge attempt.
+    // Only take can persist an intermediate state for the leader.
     if leader && args[0] != "take" {
         r.leader_acted();
     }
@@ -473,15 +490,21 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
     }
     match args {
         ["say", _] => return mail::say(dir, &mut r, i, input.trim()),
+        ["claim" | "release", paths @ ..] => {
+            if leader {
+                return Err(denied("只有写的人能登记或放开文件"));
+            }
+            let j = r.working_part(i)?;
+            r.change_files(dir, j, paths, args[0] == "release")?;
+        }
         ["done", _] if !leader => {
             if input.trim().is_empty() {
                 return Err(denied("请写做了什么、验证了什么、没做什么"));
             }
-            let j = r.current_part(i).ok_or_else(|| denied("手上没有活"))?;
-            if !matches!(r.build().parts[j].state, Working | Stuck) {
-                return Err(denied("只能交正在做的那一份"));
-            }
-            git::verify(&r, j)?;
+            let j = r.working_part(i)?;
+            let (base, tip) = git::verify(&r, j)?;
+            let paths = git::changed(&r.cwd, &base, &tip)?;
+            r.claim(dir, j, paths, true)?;
             let b = r.build_mut();
             b.parts[j].set(Submitted, None);
             b.parts[j].submissions += 1;
@@ -529,6 +552,7 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
                     "第 {n} 件已放弃，{why}。请停止这件活，有改动先提交到旧分支。"
                 ));
             }
+            r.free_files(j, None);
             r.build_mut().parts[j].set(Dropped, None);
             r.build_mut().remove_review(j);
             r.leader_log(dir, format!("放弃第 {n} 件，{why}"))?;
@@ -550,6 +574,7 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
                 result["state"] = json!(r.build().parts[j].state);
                 return Ok(result);
             }
+            r.free_files(j, None);
             let b = r.build_mut();
             b.parts[j].set(Collected, None);
             b.remove_review(j);

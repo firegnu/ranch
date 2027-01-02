@@ -1,3 +1,4 @@
+use super::files::Files;
 use crate::{
     Error, Result,
     board::{self, Room},
@@ -54,7 +55,7 @@ fn head(dir: &str) -> Result<String> {
     git(dir, &["rev-parse", "--verify", "HEAD"])
 }
 
-fn changes(dir: &str) -> Result<Vec<String>> {
+pub(super) fn changes(dir: &str) -> Result<Vec<String>> {
     let status = git(
         dir,
         &[
@@ -218,26 +219,46 @@ pub(super) fn create(r: &mut Room, i: usize, j: usize) -> Result<()> {
     Ok(())
 }
 
-// The writer must have new commits even after incorporating the result to resolve a conflict.
-pub(super) fn verify(r: &Room, i: usize) -> Result<String> {
+pub(super) fn writer_dir(r: &Room, i: usize) -> Result<&str> {
     let p = &r.build().parts[i];
     let writer = r.members.iter().find(|m| p.assigned(&m.id)).unwrap();
     let dir = writer.worktree.as_deref().unwrap();
     checkout(dir, p.branch.as_deref().unwrap())?;
-    clean(dir)?;
-    let tip = head(dir)?;
-    let base = git(
+    Ok(dir)
+}
+
+// Compare one side only, even after a writer merged the result to resolve a conflict.
+pub(super) fn changed(dir: &str, from: &str, to: &str) -> Result<Files> {
+    let paths = git(
         dir,
         &[
-            "merge-base",
-            &format!("refs/heads/{}", r.build().branch),
-            &tip,
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=none",
+            from,
+            to,
+            "--",
         ],
     )?;
+    Ok(paths.split_terminator('\0').map(String::from).collect())
+}
+
+pub(super) fn base(dir: &str, result: &str, tip: &str) -> Result<String> {
+    git(dir, &["merge-base", &format!("refs/heads/{result}"), tip])
+}
+
+// The writer must have new commits even after incorporating the result to resolve a conflict.
+pub(super) fn verify(r: &Room, i: usize) -> Result<(String, String)> {
+    let dir = writer_dir(r, i)?;
+    clean(dir)?;
+    let tip = head(dir)?;
+    let base = base(dir, &r.build().branch, &tip)?;
     if tip == base {
         return Err(denied("没有新提交"));
     }
-    Ok(tip)
+    Ok((base, tip))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -277,7 +298,7 @@ pub(super) fn abort(r: &mut Room) -> Result<()> {
 }
 
 pub(super) fn merge(dir: &Path, r: &mut Room, i: usize) -> Result<Option<String>> {
-    let tip = verify(r, i)?;
+    let (_, tip) = verify(r, i)?;
     checkout(&r.cwd, &r.build().branch)?;
     clean(&r.cwd)?;
     let before = head(&r.cwd)?;
