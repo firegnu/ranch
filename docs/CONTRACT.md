@@ -1119,7 +1119,7 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
 
 `show`、`ls` 只读 swarm 的文件，不查询 corral，不阻塞写留言。成员状态由邮差更新，可每秒轮询。以后只加字段和取值，不改已有的。对 paddock 是兼容新增，现有调用无需改动。`corral ls` 会多出 `swarm/<场>/…`，带 `swarm=<场>` 标签，分组场还带 `group`，不带 `role=controller` 和 `task=`。
 
-### 分工写代码（R92、R98、R98b）
+### 分工写代码（R92、R98、R98b、R99）
 
 讨论场（单场、分组、追问）的命令和输出不变。分工写是**不兼容改动**：开场参数、`parts` 的含义和几个状态都变了，去掉开场时的拆法 JSON、`build --check`、`ready` 和 `files` 命令。旧 paddock 看不到 `build_max`，会当成不支持，把 Swarm 灰掉。R98 用 `build2.json` 保存分工场，R92 用 `build.json`。新旧两版的 `ls` 都跳过对方的分工场。
 
@@ -1230,11 +1230,15 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
   {"n":1,"title":"每个 agent 各存各的网页","detail":"给切换入口提供按 agent 查找的方法",
    "member":"claude","after":[],"files_hint":["app/src/browser.rs"],"files":[],"added_at":null,
    "state":"collected","problem":null,"waiting_for":[],"returns":1,
-   "branch":"p5-263.1","report":"已按 agent 分开存放"},
+   "branch":"p5-263.1","report":"已按 agent 分开存放",
+   "runs":[
+    {"member":"claude","started_at":1798941600.1,"submitted_at":1798941820.4,"ended_at":1798941860.2,"result":"returned"},
+    {"member":"claude","started_at":1798941860.2,"submitted_at":1798942000.0,"ended_at":1798942030.5,"result":"collected"}]},
   {"n":5,"title":"补切换的测试","detail":null,
    "member":"codex-2","after":[1],"files_hint":[],"files":["app/tests/browser.rs"],"added_at":"2027-01-03T02:10:00Z",
    "state":"working","problem":null,"waiting_for":[],"returns":0,
-   "branch":"p5-263.5","report":null}],
+   "branch":"p5-263.5","report":null,
+   "runs":[{"member":"codex-2","started_at":1798942201.3,"submitted_at":null,"ended_at":null,"result":null}]}],
  "members":[
   {"id":"codex-2","kind":"codex","part":5,"worktree":"/work/trees/p5-263.codex-2","state":"thinking"}],
  "repo_changes":[],"questions":[],"messages":[],"last_n":0,"conclusion":null}
@@ -1282,6 +1286,21 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
 
 `report` 是交活说明。`repo` 是主仓库路径，`cwd` 和 `branch` 是结果 worktree 和分支。`--after` 只筛留言。`turns` 和 `turns_left` 都为 `null`。
 
+**`parts[].runs`**（R99）：一段一项，按开工先后追加，换人、结束或解散都保留。没开过工或旧场没有记录时给 `[]`。时间和 `messages[].at` 一样，用墙上时钟的 Unix 秒。
+
+- `member` 是这一段写的人的 id。`started_at` 是开工变成 `working` 的时间。卡住（`stuck`）再恢复仍算同一段。
+- `submitted_at` 是交活成功的时间。没交或交活被拒时是 `null`。
+- `ended_at` 和 `result` 在这一段结束时一起写入，之前都是 `null`。交活后意外退出仍等组长收下或退回。退回时人在就从同一时刻另起一段，人已退出就只结束这一段。
+
+| `result` | 意思 |
+|---|---|
+| `collected` | 组长收下 |
+| `returned` | 组长退回 |
+| `conflict` | 合并冲突，自动退回 |
+| `dropped` | 组长放弃这件活 |
+| `left` | 写的人退出、被请走或被单独停掉，活变回没人做 |
+| `stopped` | 到点、停场、叫停或出错结束整场时，这段还没结束 |
+
 **`members[]`**：含组长。没开的 `instance` 是空串，`worktree` 是 `null`。
 
 - `part`：手上那件活的编号，闲着和组长是 `null`。
@@ -1320,5 +1339,6 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
 
 - 任务弹框去掉拆法和 `--check`，改看 `kinds` 的 `build`。
 - R98b 沿用 `parts[].files` 和 `waiting_for`，没有新增公开字段。登记命令由写的人调用，paddock 可直接显示这两个列表。
+- R99 只给分工场的 `show` 兼容新增只读的 `parts[].runs`。旧 paddock 不用改，P5-283 可按每段的 `member` 画时间线。旧版 ranch 缺这个字段时按空列表处理，仍可分工写。
 - `ask` 有值就变黄、响一次铃，按场号加 `n` 去重。成员 `needs_you`、整场结束照旧。
-- 两边谁先装都行：缺了对方的新字段，都当成不支持分工写。
+- 两边谁先装都行。缺了 R98 开场所需的字段，才当成不支持分工写。
