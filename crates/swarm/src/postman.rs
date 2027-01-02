@@ -17,9 +17,7 @@ use std::{
 
 pub(crate) fn launch(command_name: &str, args: &[&str]) -> Result<Value> {
     // Read terminal input before setsid. The postman must not retain the caller's pipe or tty.
-    let stdin = if (command_name == "__postman" && args.windows(2).any(|a| a == ["--roster", "-"]))
-        || (command_name == "__build" && args.first() == Some(&"-"))
-    {
+    let stdin = if command_name == "__postman" && args.windows(2).any(|a| a == ["--roster", "-"]) {
         let mut file = tempfile::tempfile()?;
         io::copy(&mut io::stdin().lock(), &mut file)?;
         file.rewind()?;

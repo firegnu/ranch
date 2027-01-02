@@ -12,10 +12,13 @@ use std::{collections::VecDeque, path::Path, process::Child};
 #[derive(Serialize, Deserialize)]
 pub(super) enum Letter {
     Note(String),
-    Return(u8, String),
-    Review(usize, u8),
+    Job(usize, usize, String),
+    Blocked(usize),
+    Time(u32),
+    Return(usize, usize, String),
+    Review(usize, usize),
     Finish,
-    Reminder,
+    Reminder(usize),
     LeaderReminder,
     Question(usize),
 }
@@ -28,6 +31,10 @@ pub(super) struct Inbox {
 }
 
 impl Inbox {
+    pub fn is_empty(&self) -> bool {
+        self.letters.is_empty()
+    }
+
     pub fn note(&mut self, text: String) {
         self.push(Letter::Note(text));
     }
@@ -38,18 +45,28 @@ impl Inbox {
 
 impl Build {
     pub fn has_opener_mail(&self) -> bool {
-        !self.inbox.last().unwrap().letters.is_empty()
+        !self.opener.is_empty()
     }
     pub fn leader_note(&mut self, text: String) {
-        self.inbox[self.parts.len()].note(text);
+        self.inbox[0].note(text);
     }
     pub fn opener_note(&mut self, text: String) {
-        self.inbox[self.parts.len() + 1].note(text);
+        self.opener.note(text);
     }
     pub fn call_reviewer(&mut self) {
         if let Some(&i) = self.reviews.first() {
-            self.inbox[self.parts.len()].push(Letter::Review(i, self.parts[i].returns));
+            self.inbox[0].push(Letter::Review(i, self.parts[i].submissions));
         }
+    }
+}
+
+impl Room {
+    fn replies(&mut self, i: usize) -> Option<&mut super::Replies> {
+        if i == 0 {
+            return Some(&mut self.build_mut().leader_wait);
+        }
+        let j = self.current_part(i)?;
+        Some(&mut self.build_mut().parts[j].replies)
     }
 }
 
@@ -85,13 +102,12 @@ pub(super) fn say(dir: &Path, r: &mut Room, i: usize, text: &str) -> Result<Valu
     targets.retain(|&j| j != i);
     for &j in &targets {
         let name = r.members[j].id.clone();
-        let b = r.build_mut();
-        if !b.replies(j).replied(&from)
-            && b.parts
-                .get(i)
-                .is_none_or(|p| matches!(p.state, Working | Stuck))
+        if !r.replies(j).is_some_and(|replies| replies.replied(&from))
+            && r.members[j].active()
+            && !r.members[j].instance.is_empty()
+            && let Some(replies) = r.replies(i)
         {
-            b.replies(i).wait_for(name);
+            replies.wait_for(name);
         }
     }
     relay(r, &targets, &from, text);
@@ -112,9 +128,14 @@ pub(super) fn tell(
         mentions(r, text)
     };
     if targets.is_empty() {
-        targets.push(r.members.len() - 1);
+        targets.push(0);
     }
-    relay(r, &targets, &who.name, text);
+    let from = if role == "user" {
+        "用户".to_owned()
+    } else {
+        format!("开场者 {}", who.name)
+    };
+    relay(r, &targets, &from, text);
     crate::post(dir, r, who.name.clone(), role, text)
 }
 
@@ -128,8 +149,7 @@ pub(super) fn consult(dir: &Path, r: &mut Room, text: &str) -> Result<Value> {
     let n = r.questions.len() + 1;
     let to = r.opener_instance.as_ref().map(|_| r.opened_by.clone());
     if to.is_some() {
-        let opener = r.members.len();
-        r.build_mut().inbox[opener].push(Letter::Question(n));
+        r.build_mut().opener.push(Letter::Question(n));
     }
     r.questions.push(Question {
         n,
@@ -145,16 +165,40 @@ pub(super) fn consult(dir: &Path, r: &mut Room, text: &str) -> Result<Value> {
     crate::post(dir, r, board::LEADER.into(), "leader", text)
 }
 
+fn waiting_for_leader(b: &Build) -> Option<usize> {
+    b.parts.iter().position(|p| {
+        if p.spec.member.is_some() {
+            p.state == Waiting && p.problem.is_some()
+        } else {
+            b.ask.is_none() && b.ready(p)
+        }
+    })
+}
+
 impl Letter {
-    // The recipient may have acted via show before this letter could be delivered.
-    fn text(&self, r: &Room, to: usize) -> Option<String> {
+    // A member can have finished this job before the letter gets through.
+    fn text(&self, r: &Room, to: Option<usize>) -> Option<String> {
         let b = r.build();
         match self {
             Self::Note(s) => Some(s.clone()),
-            Self::Return(attempt, why) if b.parts[to].state == Working && b.parts[to].returns == *attempt => {
-                Some(format!("第 {} 份退回：{why}。修改并提交后请用 ranch swarm done '说明' 或 ranch swarm done - 重新交活。",to+1))
+            Self::Time(minutes) if *minutes >= r.minutes => {
+                Some("剩余时间不超过 10 分钟，需要加时请用 ranch swarm request --minutes <总数> '理由'。".into())
             }
-            Self::Review(i,attempt) if b.reviews.first() == Some(i) && b.parts[*i].returns==*attempt => {
+            Self::Job(j, attempt, text)
+                if b.parts[*j].state == Working && b.parts[*j].submissions == *attempt => {
+                Some(text.clone())
+            }
+            Self::Blocked(j) if b.parts[*j].state == Waiting
+                && to.is_some_and(|i| b.parts[*j].assigned(&r.members[i].id)) => {
+                let why = b.parts[*j].problem.as_deref()?;
+                Some(format!("{why}。如有未提交改动，请先提交到旧分支，程序会再试。"))
+            }
+            Self::Return(j, attempt, why)
+                if b.parts[*j].state == Working && b.parts[*j].submissions == *attempt => {
+                Some(format!("第 {} 份退回：{why}。修改并提交后请用 ranch swarm done '说明' 或 ranch swarm done - 重新交活。", j + 1))
+            }
+            Self::Review(i, attempt)
+                if b.reviews.first() == Some(i) && b.parts[*i].submissions == *attempt => {
                 let n = i + 1;
                 Some(format!(
                     "第 {n} 份已交，请用 ranch swarm show {} 看说明和分支，一次看一份。看完用 ranch swarm take {n} 或 ranch swarm back {n} '原因'。",
@@ -162,19 +206,30 @@ impl Letter {
                 ))
             }
             Self::Finish if r.phase == Phase::Finishing => {
-                Some("能收的都已收齐，请按任务在结果 worktree 统一检查。有问题可以用 back 连续退回符合条件的份，否则用 ranch swarm conclude 交四节结论。".into())
+                Some("能收的都已收齐，请按任务在结果 worktree 统一检查。有问题用 ranch swarm add - 增加修正，检查完用 ranch swarm conclude 交四节结论。".into())
             }
-            Self::LeaderReminder if r.members[to].idle_since.is_some_and(|t| awake() - t >= 60.) => {
+            Self::LeaderReminder if r.members[0].idle_since.is_some_and(|t| awake() - t >= 60.) => {
                 match r.phase {
-                    Phase::Checking => Some("请继续核对拆法。对得上就用 ranch swarm ready 开工，拆错用 ranch swarm halt '原因' 报主控。".into()),
+                    Phase::Planning if b.ask.is_none() => Some("请看任务和代码，用 ranch swarm split - 报分法。".into()),
                     Phase::Finishing => Self::Finish.text(r, to),
-                    _ => {
-                        let &i = b.reviews.first()?;
-                        Self::Review(i, b.parts[i].returns).text(r, to)
+                    Phase::Building => {
+                        if let Some(&i) = b.reviews.first() {
+                            Self::Review(i, b.parts[i].submissions).text(r, to)
+                        } else {
+                            let j = waiting_for_leader(b)?;
+                            let p = &b.parts[j];
+                            if let (Some(id), Some(why)) = (&p.spec.member, &p.problem) {
+                                Some(format!("第 {} 件交给了 {id}，暂时不能开工，{why}。请处理。", j + 1))
+                            } else {
+                                Some(format!("第 {} 件还没人做，请用 ranch swarm give 指派，或用 drop 放弃。", j + 1))
+                            }
+                        }
                     }
+                    _ => None,
                 }
             }
-            Self::Reminder if b.parts[to].state == Working && b.parts[to].replies.waiting_for.is_empty() => {
+            Self::Reminder(j) if b.parts[*j].state == Working
+                && b.parts[*j].replies.waiting_for.is_empty() => {
                 Some("停下已有一分钟。请继续本份工作，提交后用 ranch swarm done '说明' 或 ranch swarm done - 交活。".into())
             }
             Self::Question(n) if r.questions[n-1].answer.is_none() => Some(format!(
@@ -189,7 +244,12 @@ impl Letter {
 pub(super) fn leader_idle(r: &mut Room, i: usize) {
     let m = &mut r.members[i];
     let b = r.build.as_mut().unwrap();
-    let has_work = matches!(r.phase, Phase::Checking | Phase::Finishing) || !b.reviews.is_empty();
+    let has_work = match r.phase {
+        Phase::Planning => b.ask.is_none(),
+        Phase::Building => !b.reviews.is_empty() || waiting_for_leader(b).is_some(),
+        Phase::Finishing => true,
+        _ => false,
+    };
     let time = awake();
     if b.leader_wait.pending(time) || !has_work || r.questions.iter().any(|q| q.answer.is_none()) {
         m.idle_since = None;
@@ -202,7 +262,7 @@ pub(super) fn leader_idle(r: &mut Room, i: usize) {
             }
             return;
         }
-        if b.inbox[i].letters.is_empty() {
+        if b.inbox[i].is_empty() {
             b.inbox[i].push(Letter::LeaderReminder);
         }
     }
@@ -210,11 +270,11 @@ pub(super) fn leader_idle(r: &mut Room, i: usize) {
     m.state = "waiting".into();
 }
 
-pub(super) fn remind(r: &mut Room, i: usize) {
+pub(super) fn remind(r: &mut Room, i: usize, j: usize) {
     let time = awake();
     let m = &mut r.members[i];
     let b = r.build.as_mut().unwrap();
-    let p = &mut b.parts[i];
+    let p = &mut b.parts[j];
     let idle = time - *m.idle_since.get_or_insert(time);
     if p.replies.pending(time) || p.state != Working {
         return;
@@ -223,43 +283,48 @@ pub(super) fn remind(r: &mut Room, i: usize) {
         if !b.inbox[i]
             .letters
             .iter()
-            .any(|l| matches!(l, Letter::Reminder))
+            .any(|l| matches!(l, Letter::Reminder(n) if *n==j))
         {
-            b.inbox[i].push(Letter::Reminder);
+            b.inbox[i].push(Letter::Reminder(j));
         }
     } else if p.reminded && idle >= 4. {
         p.set(Stuck, Some("提醒后又停下，仍未交活".into()));
-        b.leader_note(format!("第 {} 份提醒后仍未交活，请检查。", i + 1));
+        b.leader_note(format!("第 {} 份提醒后仍未交活，请检查。", j + 1));
     }
 }
 
-pub(super) fn send(r: &mut Room, i: usize, status: &Status, steer: bool) -> Option<Child> {
-    let opener = i == r.members.len();
-    let name = if opener {
-        &r.opened_by
-    } else {
-        &r.members[i].agent
+// None is the opener. A new member can be added between polling and receipt.
+pub(super) fn send(r: &mut Room, to: Option<usize>, status: &Status, steer: bool) -> Option<Child> {
+    let b = r.build();
+    let (name, inbox) = match to {
+        Some(i) => (&r.members[i].agent, &b.inbox[i]),
+        None => (&r.opened_by, &b.opener),
     };
-    let inbox = &r.build().inbox[i];
-    let interrupt = *status == Status::Busy && steer && !opener && !inbox.idle_only;
+    let interrupt = *status == Status::Busy && steer && to.is_some() && !inbox.idle_only;
     if awake() < inbox.retry_at
-        || !(*status == Status::Idle || interrupt || (opener && *status == Status::Failed))
+        || !(*status == Status::Idle || interrupt || (to.is_none() && *status == Status::Failed))
     {
         return None;
     }
-    while let Some(letter) = r.build().inbox[i].letters.front() {
-        if let Some(text) = letter.text(r, i) {
-            let prompt = format!("swarm {} {text}", r.id);
-            return corral::deliver(name, &prompt, interrupt).ok();
-        }
-        r.build.as_mut().unwrap().inbox[i].letters.pop_front();
-    }
-    None
+    let next = inbox
+        .letters
+        .iter()
+        .enumerate()
+        .find_map(|(n, l)| l.text(r, to).map(|text| (n, text)));
+    let skip = next.as_ref().map_or(inbox.letters.len(), |(n, _)| *n);
+    let child = next.and_then(|(_, text)| {
+        corral::deliver(name, &format!("swarm {} {text}", r.id), interrupt).ok()
+    });
+    let b = r.build_mut();
+    to.map_or(&mut b.opener, |i| &mut b.inbox[i])
+        .letters
+        .drain(..skip);
+    child
 }
 
-pub(super) fn receipt(r: &mut Room, i: usize, code: Option<i32>) {
+pub(super) fn receipt(r: &mut Room, to: Option<usize>, code: Option<i32>) {
     let b = r.build.as_mut().unwrap();
-    let inbox = &mut b.inbox[i];
+    let inbox = to.map_or(&mut b.opener, |i| &mut b.inbox[i]);
     if matches!(code, Some(7..=10)) {
         inbox.retry_at = awake() + 2.;
         inbox.idle_only |= code == Some(9);
@@ -267,16 +332,18 @@ pub(super) fn receipt(r: &mut Room, i: usize, code: Option<i32>) {
     }
     // A lost receipt (including exit 3) can mean the text was already entered.
     inbox.idle_only = false;
-    match inbox.letters.pop_front() {
-        Some(Letter::Reminder) if b.parts[i].state == Working => {
-            b.parts[i].reminded = true;
+    match (to, inbox.letters.pop_front()) {
+        (Some(i), Some(Letter::Reminder(j))) if b.parts[j].state == Working => {
+            b.parts[j].reminded = true;
             r.members[i].idle_since = None;
         }
         // A successful command can race the receipt and has already reset the timer.
-        Some(Letter::LeaderReminder) if r.members[i].idle_since.take().is_some() => {
+        (Some(i), Some(Letter::LeaderReminder)) if r.members[i].idle_since.take().is_some() => {
             b.leader_reminders += 1;
         }
-        Some(Letter::Review(..) | Letter::Finish) => r.members[i].idle_since = None,
+        (Some(i), Some(Letter::Review(..) | Letter::Finish | Letter::Job(..))) => {
+            r.members[i].idle_since = None
+        }
         _ => {}
     }
 }
@@ -302,7 +369,7 @@ pub(super) fn summary(r: &Room) -> String {
     if !b.repo_changes.is_empty() {
         text.push_str("主仓库工作区多出改动。");
     }
-    for letter in &b.inbox[r.members.len()].letters {
+    for letter in &b.opener.letters {
         if let Letter::Note(note) = letter {
             text.push_str(note);
         }

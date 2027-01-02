@@ -1,10 +1,10 @@
-use super::{Part, State, plan};
 use crate::{
     Error, Result,
     board::{self, Room},
     denied, usage,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{
     io,
     path::Path,
@@ -108,10 +108,11 @@ fn checkout(dir: &str, branch: &str) -> Result<()> {
 fn clean(dir: &str) -> Result<()> {
     let paths = changes(dir)?;
     if !paths.is_empty() {
-        return Err(denied(&format!(
-            "{dir} 有没提交的改动：{}",
-            paths.join("、")
-        )));
+        let mut list = paths[..paths.len().min(10)].join("、");
+        if paths.len() > 10 {
+            list.push_str(&format!(" 等 {} 个", paths.len()));
+        }
+        return Err(denied(&format!("{dir} 有没提交的改动：{list}")));
     }
     if run(dir, &["rev-parse", "--verify", "-q", "MERGE_HEAD"])?
         .status
@@ -122,7 +123,7 @@ fn clean(dir: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn result(cwd: &str, count: usize) -> Result<(String, String)> {
+pub(super) fn result(cwd: &str) -> Result<(String, String)> {
     let list = git(cwd, &["worktree", "list", "--porcelain", "-z"])?;
     let paths: Vec<_> = list
         .split('\0')
@@ -145,54 +146,83 @@ pub(super) fn result(cwd: &str, count: usize) -> Result<(String, String)> {
         ));
     }
     clean(cwd)?;
-    for n in 1..=count {
-        available(cwd, &format!("{cwd}.{n}"), &format!("{branch}.{n}"), &paths)?;
-    }
     Ok((repo.into(), branch))
 }
 
-fn available(cwd: &str, dir: &str, branch: &str, paths: &[&str]) -> Result<()> {
-    if paths.contains(&dir) || Path::new(dir).try_exists()? || Path::new(dir).is_symlink() {
-        return Err(denied(&format!("已有同名 worktree 或路径 {dir}")));
-    }
-    if !git(
-        cwd,
-        &["branch", "--list", "--format=%(refname)", "--", branch],
-    )?
-    .is_empty()
+#[derive(Serialize, Deserialize)]
+pub(super) struct Branch {
+    pub n: usize,
+    pub member: usize,
+    pub name: String,
+}
+
+fn free_path(cwd: &str, id: &str) -> Result<String> {
+    let list = git(cwd, &["worktree", "list", "--porcelain", "-z"])?;
+    let prefix = format!("{cwd}.{id}");
+    let mut dir = prefix.clone();
+    let mut n = 2;
+    while list
+        .split('\0')
+        .any(|s| s.strip_prefix("worktree ") == Some(dir.as_str()))
+        || Path::new(&dir).try_exists()?
+        || Path::new(&dir).is_symlink()
     {
-        return Err(denied(&format!("已有同名分支 {branch}")));
+        dir = format!("{prefix}-{n}");
+        n += 1;
     }
-    Ok(())
+    Ok(dir)
 }
 
-pub(super) fn create(r: &Room, i: usize) -> Result<(String, String)> {
-    let branch = &r.build().branch;
-    checkout(&r.cwd, branch)?;
-    let dir = format!("{}.{}", r.cwd, i + 1);
-    let name = format!("{branch}.{}", i + 1);
-    available(&r.cwd, &dir, &name, &[])?;
+pub(super) fn create(r: &mut Room, i: usize, j: usize) -> Result<()> {
+    let result = &r.build().branch;
+    checkout(&r.cwd, result)?;
+    let previous = r.build().branches.iter().rev().find(|b| b.member == i);
+    if let Some(old) = previous {
+        let dir = r.members[i].worktree.as_deref().unwrap();
+        checkout(dir, &old.name)?;
+        clean(dir)?;
+    }
+    let branches = git(
+        &r.cwd,
+        &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"],
+    )?;
+    let mut n = j + 1;
+    let mut name = format!("{result}.{n}");
+    while branches.lines().any(|s| {
+        s == name
+            || s.strip_prefix(&name)
+                .is_some_and(|tail| tail.starts_with('/'))
+    }) || r.build().branches.iter().any(|b| b.name == name)
+    {
+        n += 1;
+        name = format!("{result}.{n}");
+    }
     let base = head(&r.cwd)?;
-    git(&r.cwd, &["worktree", "add", "-b", &name, &dir, &base])?;
-    Ok((dir, name))
-}
-
-fn check_paths(p: &Part, names: &str) -> Result<()> {
-    let extra: Vec<_> = names
-        .split_terminator('\0')
-        .filter(|path| !p.spec.files.iter().any(|scope| plan::covers(scope, path)))
-        .collect();
-    if !extra.is_empty() {
-        return Err(denied(&format!("改了范围以外的文件：{}", extra.join("、"))));
+    if let Some(dir) = &r.members[i].worktree {
+        git(
+            dir,
+            &["checkout", "--no-overwrite-ignore", "-b", &name, &base],
+        )?;
+    } else {
+        let dir = free_path(&r.cwd, &r.members[i].id)?;
+        git(&r.cwd, &["worktree", "add", "-b", &name, &dir, &base])?;
+        r.members[i].worktree = Some(dir);
     }
+    let b = r.build_mut();
+    b.parts[j].branch = Some(name.clone());
+    b.branches.push(Branch {
+        n: j + 1,
+        member: i,
+        name,
+    });
     Ok(())
 }
 
-// Use the merge base, so a writer can incorporate the result to resolve a
-// conflict without claiming the changes collected from other writers.
+// The writer must have new commits even after incorporating the result to resolve a conflict.
 pub(super) fn verify(r: &Room, i: usize) -> Result<String> {
     let p = &r.build().parts[i];
-    let dir = p.worktree.as_deref().unwrap();
+    let writer = r.members.iter().find(|m| p.assigned(&m.id)).unwrap();
+    let dir = writer.worktree.as_deref().unwrap();
     checkout(dir, p.branch.as_deref().unwrap())?;
     clean(dir)?;
     let tip = head(dir)?;
@@ -207,13 +237,6 @@ pub(super) fn verify(r: &Room, i: usize) -> Result<String> {
     if tip == base {
         return Err(denied("没有新提交"));
     }
-    check_paths(
-        p,
-        &git(
-            dir,
-            &["diff", "--name-only", "-z", "--no-renames", &base, &tip],
-        )?,
-    )?;
     Ok(tip)
 }
 
@@ -286,20 +309,6 @@ pub(super) fn merge(dir: &Path, r: &mut Room, i: usize) -> Result<Option<String>
                 r.build().branch
             )));
         }
-        check_paths(
-            &r.build().parts[i],
-            &git(
-                &r.cwd,
-                &[
-                    "diff",
-                    "--cached",
-                    "--name-only",
-                    "--no-renames",
-                    "-z",
-                    "HEAD",
-                ],
-            )?,
-        )?;
         git(&r.cwd, &["commit", "--no-edit"])?;
         if board::postman(dir, r)? == "lost" || r.expired() {
             return Err(denied("邮差已退出或已到点，已撤销合并"));
@@ -315,26 +324,49 @@ pub(super) fn merge(dir: &Path, r: &mut Room, i: usize) -> Result<Option<String>
     result
 }
 
-pub(super) fn remove(cwd: &str, result: &str, p: &mut Part) -> Result<()> {
-    if p.state != State::Collected {
-        return Ok(());
-    }
-    let (Some(dir), Some(branch)) = (&p.worktree, &p.branch) else {
-        return Ok(());
-    };
+fn included(cwd: &str, result: &str, tip: &str) -> Result<()> {
     checkout(cwd, result)?;
-    checkout(dir, branch)?;
-    clean(dir)?;
-    let tip = head(dir)?;
-    if !run(cwd, &["merge-base", "--is-ancestor", &tip, "HEAD"])?
+    if !run(cwd, &["merge-base", "--is-ancestor", tip, "HEAD"])?
         .status
         .success()
     {
-        return Ok(());
+        return Err(denied("还有没收进结果分支的提交"));
     }
-    git(cwd, &["worktree", "remove", dir])?;
-    p.worktree = None;
-    git(cwd, &["branch", "-d", "--", branch])?;
-    p.branch = None;
     Ok(())
+}
+
+pub(super) fn cleanup(r: &mut Room) -> Value {
+    let mut worktrees = vec![];
+    let mut branches = vec![];
+    let b = r.build.as_mut().unwrap();
+    for (i, m) in r.members.iter_mut().enumerate() {
+        let Some(dir) = &m.worktree else {
+            continue;
+        };
+        let old = b.branches.iter().rev().find(|old| old.member == i).unwrap();
+        let removed = (|| {
+            checkout(dir, &old.name)?;
+            clean(dir)?;
+            included(&r.cwd, &b.branch, &head(dir)?)?;
+            git(&r.cwd, &["worktree", "remove", dir])
+        })();
+        match removed {
+            Ok(_) => m.worktree = None,
+            Err(e) => {
+                worktrees.push(json!({"member":m.id,"path":dir,"message":e.value["message"]}))
+            }
+        }
+    }
+    for old in &b.branches {
+        let reference = format!("refs/heads/{}", old.name);
+        if included(&r.cwd, &b.branch, &reference)
+            .and_then(|_| git(&r.cwd, &["branch", "-d", "--", &old.name]))
+            .is_err()
+        {
+            branches.push(json!({"n":old.n,"name":old.name}));
+        } else if b.parts[old.n - 1].branch.as_ref() == Some(&old.name) {
+            b.parts[old.n - 1].branch = None;
+        }
+    }
+    json!({"worktrees":worktrees,"branches":branches})
 }
