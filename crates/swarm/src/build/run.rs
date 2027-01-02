@@ -208,7 +208,7 @@ fn parallel<T: Send, U: Send>(items: Vec<T>, f: impl Fn(T) -> U + Sync) -> Vec<U
 
 // Publish each path as it is created. Start all eligible agents together,
 // holding the write lock until their identities are known to stop and done.
-fn start_ready(dir: &Path, r: &mut Room) -> Result<()> {
+fn start_ready(dir: &Path, r: &mut Room, idle: &[usize]) -> Result<()> {
     let mut ready = vec![];
     for i in 1..r.members.len() {
         if r.expired() {
@@ -219,23 +219,26 @@ fn start_ready(dir: &Path, r: &mut Room) -> Result<()> {
             continue;
         }
         let b = r.build();
-        let Some(j) = b.parts.iter().position(|p| {
-            p.state == Waiting
-                && p.assigned(&m.id)
-                && p.spec
-                    .after
-                    .iter()
-                    .all(|&n| b.parts[n - 1].state == Collected)
-        }) else {
+        let Some(j) = b.parts.iter().position(|p| p.assigned(&m.id) && b.ready(p)) else {
             continue;
         };
+        if !m.instance.is_empty() {
+            // A delivery can wake an idle writer. Its letter stays queued until receipt.
+            if matches!(m.state.as_str(), "stuck" | "needs_you") {
+                if let Some(why) = m.problem.clone() {
+                    r.build_mut().blocked(j, &why);
+                }
+                continue;
+            }
+            if !idle.contains(&i) || !b.inbox[i].is_empty() {
+                continue;
+            }
+        }
         let previous = r.previous(j);
         if let Err(e) = git::create(r, i, j) {
             let why = e.value["message"].as_str().unwrap_or("开分支失败");
             let b = r.build_mut();
-            if b.parts[j].problem.as_deref() != Some(why) {
-                b.parts[j].problem = Some(why.into());
-                b.leader_note(format!("第 {} 件暂时不能开工，{why}", j + 1));
+            if b.blocked(j, why) {
                 b.inbox[i].push(mail::Letter::Blocked(j));
             }
             continue;
@@ -265,6 +268,17 @@ fn start_ready(dir: &Path, r: &mut Room) -> Result<()> {
         }
     }
     board::save(dir, r)
+}
+
+impl Build {
+    fn blocked(&mut self, j: usize, why: &str) -> bool {
+        if self.parts[j].problem.as_deref() == Some(why) {
+            return false;
+        }
+        self.parts[j].problem = Some(why.into());
+        self.leader_note(format!("第 {} 件暂时不能开工，{why}", j + 1));
+        true
+    }
 }
 
 fn observe(r: &mut Room, i: usize, status: &Status, failure: Option<String>) {
@@ -378,6 +392,7 @@ fn serve(dir: &Path, mut live: fs::File) -> Result<Value> {
             b.warned = true;
             b.inbox[0].push(mail::Letter::Time(minutes));
         }
+        let mut idle = Vec::new();
         let mut sends = Vec::new();
         for (i, (status, steer, failure)) in states {
             if let Some(i) = i {
@@ -385,6 +400,9 @@ fn serve(dir: &Path, mut live: fs::File) -> Result<Value> {
                     continue;
                 }
                 observe(&mut r, i, &status, failure);
+                if status == Status::Idle {
+                    idle.push(i);
+                }
                 if r.members[i].is_leader() && status == Status::Gone {
                     break;
                 }
@@ -403,7 +421,7 @@ fn serve(dir: &Path, mut live: fs::File) -> Result<Value> {
         if gone {
             r.end_build(dir, "failed")?;
         } else if r.phase == Phase::Building {
-            start_ready(dir, &mut r)?;
+            start_ready(dir, &mut r, &idle)?;
         } else {
             board::save(dir, &r)?;
         }

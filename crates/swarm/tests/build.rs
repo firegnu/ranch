@@ -193,7 +193,7 @@ impl Build {
         let dir = self.path(".ranch/swarm").join(&self.id);
         let lock = fs::File::open(dir.join("write.lock")).unwrap();
         lock.lock().unwrap();
-        let path = dir.join("build.json");
+        let path = dir.join("build2.json");
         let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let elapsed = state["elapsed"].as_u64().unwrap() + seconds;
         state["started_tick"] = json!(state["started_tick"].as_f64().unwrap() - seconds as f64);
@@ -386,6 +386,122 @@ fn only_user_approval_of_the_latest_split_starts_workers_and_clock() {
 }
 
 #[test]
+fn ls_skips_builds_from_the_other_format() {
+    let mut b = Build::new();
+    b.open("", &[]);
+    let root = b.path(".ranch/swarm");
+    let old = root.join("261231-99");
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("build.json"), r#"{"phase":"checking"}"#).unwrap();
+    let ls = b.run("", &["ls"], "", 0);
+    assert_eq!(ls["swarms"].as_array().unwrap().len(), 1);
+    assert_eq!(ls["swarms"][0]["id"], b.id);
+    assert!(root.join(&b.id).join("build2.json").is_file());
+    assert!(!root.join(&b.id).join("build.json").exists());
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
+fn leader_waits_for_dependencies_and_limit_decisions_but_still_reviews() {
+    let mut b = Build::new();
+    b.open("", &[]);
+    b.start(
+        json!({"text":"稍后再派","members":[{"kind":"pi","id":"pi"}],
+        "parts":[{"title":"甲","member":"pi"},{"title":"乙","after":[1]}]}),
+    );
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|s| s["members"][0]["state"] == "thinking" && b.sent("leader").contains("同意"));
+    b.leader_idle_minute();
+    b.advance(2);
+    assert_eq!(b.sent("leader").lines().count(), 1);
+
+    b.add(json!({"text":"还要一人","parts":[{"title":"丙"}]}));
+    b.lead(&["request", "--agents", "5", "请加人"]);
+    b.advance(2);
+    b.advance(61);
+    b.advance(2);
+    assert_eq!(b.sent("leader").lines().count(), 1);
+    b.commit("out.pi", "base", "first");
+    b.run("pi", &["done", REPORT], "", 0);
+    b.until(|s| s["members"][0]["state"] == "thinking" && b.sent("leader").contains("take 1"));
+    b.leader_idle_minute();
+    b.until(|_| b.sent("leader").matches("take 1").count() == 2);
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
+fn dropped_work_stays_on_old_branch_until_writer_and_inbox_are_idle() {
+    let mut b = Build::new();
+    b.open("", &[]);
+    b.start(json!({"text":"顺着做","members":[{"kind":"pi","id":"pi"}],
+        "parts":[{"title":"甲","member":"pi"},{"title":"乙","member":"pi"}]}));
+    b.lead(&["drop", "1", "不用了"]);
+    b.advance(2);
+    assert_eq!(b.git("out.pi", &["branch", "--show-current"]), "result.1\n");
+    b.commit("out.pi", "old", "late work");
+    b.run("pi", &["done", REPORT], "", 4);
+
+    // The drop notice wakes the idle writer. That poll cannot also switch branches.
+    fs::write(b.path("pi.state"), "idle").unwrap();
+    b.until(|_| b.sent("pi").contains("已放弃"));
+    b.advance(2);
+    assert_eq!(b.git("out.pi", &["branch", "--show-current"]), "result.1\n");
+    fs::write(b.path("pi.state"), "idle").unwrap();
+    b.until(|s| s["parts"][1]["state"] == "working");
+    assert_eq!(b.git("out.pi", &["branch", "--show-current"]), "result.2\n");
+    assert_eq!(b.git("out.pi", &["show", "result.1:old"]), "late work");
+    assert_eq!(
+        b.git("out.pi", &["rev-parse", "HEAD"]),
+        b.git("out", &["rev-parse", "HEAD"])
+    );
+    assert!(!b.path("out.pi/old").exists());
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
+fn next_part_reports_a_stalled_writer_once_and_recovers() {
+    let mut b = Build::new();
+    b.open("", &[]);
+    b.start(json!({"text":"顺着做","members":[{"kind":"pi","id":"pi"}],
+        "parts":[{"title":"甲","member":"pi"},{"title":"乙","member":"pi"}]}));
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|_| b.sent("leader").contains("同意"));
+    b.commit("out.pi", "base", "first");
+    b.run("pi", &["done", REPORT], "", 0);
+    fs::write(b.path("pi.failure"), r#"{"message":"额度用完"}"#).unwrap();
+    b.until(|s| s["members"][1]["state"] == "stuck");
+    b.lead(&["take", "1"]);
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    let s = b
+        .until(|s| s["parts"][1]["problem"] == "额度用完" && b.sent("leader").contains("额度用完"));
+    assert_eq!(s["parts"][1]["state"], "waiting");
+    assert!(s["parts"][1]["branch"].is_null());
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.advance(2);
+    b.advance(2);
+    assert_eq!(b.sent("leader").matches("额度用完").count(), 1);
+    b.advance(61);
+    b.advance(2);
+    assert_eq!(b.sent("leader").matches("额度用完").count(), 2);
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    fs::write(b.path("pi.state"), "blocked").unwrap();
+    fs::remove_file(b.path("pi.failure")).unwrap();
+    b.until(|s| {
+        s["parts"][1]["problem"] == "卡在确认框上" && b.sent("leader").contains("卡在确认框上")
+    });
+    assert_eq!(b.git("out.pi", &["branch", "--show-current"]), "result.1\n");
+    fs::write(b.path("pi.state"), "idle").unwrap();
+    let s = b.until(|s| s["parts"][1]["state"] == "working");
+    assert!(s["parts"][1]["problem"].is_null());
+    assert_eq!(s["parts"][1]["branch"], "result.2");
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
 fn one_writer_switches_cleanly_from_latest_result_after_a_drop() {
     let mut b = Build::new();
     b.open("", &[]);
@@ -397,8 +513,12 @@ fn one_writer_switches_cleanly_from_latest_result_after_a_drop() {
     assert_eq!(s["members"][1]["part"], 1);
     assert_eq!(s["parts"][1]["state"], "waiting");
     b.lead(&["take", "1"]);
+    b.advance(2);
+    assert_eq!(b.git("out.pi", &["branch", "--show-current"]), "result.1\n");
+    fs::write(b.path("pi.state"), "idle").unwrap();
     let s = b.until(|r| r["parts"][1]["state"] == "working");
     assert_eq!(s["members"][1]["part"], 2);
+    b.until(|_| b.sent("pi").contains("请做第 2 件"));
     assert_eq!(
         b.git("out.pi", &["rev-parse", "HEAD"]),
         b.git("out", &["rev-parse", "HEAD"])
@@ -408,7 +528,9 @@ fn one_writer_switches_cleanly_from_latest_result_after_a_drop() {
     fs::write(b.path("out.pi/draft"), "in progress").unwrap();
     b.lead(&["drop", "2", "不需要了"]);
     fs::write(b.path("pi.state"), "idle").unwrap();
-    b.until(|s| s["parts"][2]["problem"].is_string() && b.sent("pi").contains("提交"));
+    b.until(|_| b.sent("pi").contains("已放弃"));
+    fs::write(b.path("pi.state"), "idle").unwrap();
+    b.until(|s| s["parts"][2]["problem"].is_string() && b.sent("pi").contains("没提交的改动"));
     assert_eq!(b.git("out.pi", &["branch", "--show-current"]), "result.2\n");
     assert_eq!(
         fs::read_to_string(b.path("out.pi/draft")).unwrap(),
@@ -416,6 +538,7 @@ fn one_writer_switches_cleanly_from_latest_result_after_a_drop() {
     );
     b.commit("out", "late", "latest");
     b.commit("out.pi", "draft", "keep");
+    fs::write(b.path("pi.state"), "idle").unwrap();
     let s = b.until(|r| r["members"][1]["part"] == 3);
     assert_eq!(s["parts"][2]["branch"], "result.3");
     assert_eq!(
@@ -462,8 +585,30 @@ fn departed_writer_leaves_code_for_a_replacement_and_dependents_wait() {
     let prompt = fs::read_to_string(b.path("pi-2.start")).unwrap();
     assert!(prompt.contains("out.pi") && prompt.contains("result.1"));
     assert!(!b.path("out.pi-2/old").exists());
-    b.commit("out.pi-2", "base", "new");
-    b.run("pi-2", &["done", REPORT], "", 0);
+    fs::remove_file(b.path("pi-2.instance")).unwrap();
+    let gone = b.until(|s| s["parts"][0]["member"].is_null());
+    b.add(json!({"text":"再次接手","members":[{"kind":"pi","id":"pi-3"}]}));
+    b.lead(&["give", "1", "pi-3", "继续"]);
+    b.until(|s| s["parts"][0]["state"] == "working");
+    let prompt = fs::read_to_string(b.path("pi-3.start")).unwrap();
+    for (branch, dir) in [
+        ("result.1", "out.pi"),
+        (r["parts"][0]["branch"].as_str().unwrap(), "out.pi-2"),
+    ] {
+        let location = format!(
+            "旧分支 {branch}，旧目录 {}。",
+            b.path(dir).canonicalize().unwrap().display()
+        );
+        assert!(
+            gone["parts"][0]["problem"]
+                .as_str()
+                .unwrap()
+                .contains(&location)
+        );
+        assert!(prompt.contains(&location));
+    }
+    b.commit("out.pi-3", "base", "new");
+    b.run("pi-3", &["done", REPORT], "", 0);
     b.lead(&["take", "1"]);
     b.until(|s| s["parts"][1]["state"] == "working");
     assert_eq!(b.git("out", &["show", "HEAD:base"]), "new");
@@ -601,8 +746,17 @@ fn reject_dirty_allow_outside_changes_and_report_extra_repo_paths() {
     fs::write(b.path("repo/new"), "new").unwrap();
     b.commit("out.pi", "base", "first");
     fs::write(b.path("out.pi/dirty"), "draft").unwrap();
+    for n in 1..=11 {
+        fs::write(b.path(&format!("out.pi/extra{n:02}")), "draft").unwrap();
+    }
     let dirty = b.run("pi", &["done", "-"], REPORT, 4);
-    assert!(dirty["message"].as_str().unwrap().contains("dirty"));
+    let message = dirty["message"].as_str().unwrap();
+    assert!(message.contains("dirty"));
+    assert!(message.contains("extra09") && !message.contains("extra10"));
+    assert!(message.ends_with("等 12 个"));
+    for n in 1..=11 {
+        fs::remove_file(b.path(&format!("out.pi/extra{n:02}"))).unwrap();
+    }
     fs::remove_file(b.path("out.pi/dirty")).unwrap();
     b.commit("out.pi", "outside", "x");
     b.run("pi", &["done", "-"], REPORT, 0);
@@ -716,7 +870,7 @@ fn timeout_stop_and_lost_postman_preserve_uncollected_work() {
                 let dir = b.path(".ranch/swarm").join(&b.id);
                 let lock = fs::File::open(dir.join("write.lock")).unwrap();
                 lock.lock().unwrap();
-                let path = dir.join("build.json");
+                let path = dir.join("build2.json");
                 let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
                 state["started_tick"] = json!(state["started_tick"].as_f64().unwrap() - 3601.);
                 let tmp = tempfile::NamedTempFile::new_in(dir).unwrap();

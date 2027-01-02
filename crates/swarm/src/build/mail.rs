@@ -31,6 +31,10 @@ pub(super) struct Inbox {
 }
 
 impl Inbox {
+    pub fn is_empty(&self) -> bool {
+        self.letters.is_empty()
+    }
+
     pub fn note(&mut self, text: String) {
         self.push(Letter::Note(text));
     }
@@ -41,7 +45,7 @@ impl Inbox {
 
 impl Build {
     pub fn has_opener_mail(&self) -> bool {
-        !self.opener.letters.is_empty()
+        !self.opener.is_empty()
     }
     pub fn leader_note(&mut self, text: String) {
         self.inbox[0].note(text);
@@ -161,10 +165,14 @@ pub(super) fn consult(dir: &Path, r: &mut Room, text: &str) -> Result<Value> {
     crate::post(dir, r, board::LEADER.into(), "leader", text)
 }
 
-fn unassigned(b: &Build) -> Option<usize> {
-    b.parts
-        .iter()
-        .position(|p| p.state == Waiting && p.spec.member.is_none())
+fn waiting_for_leader(b: &Build) -> Option<usize> {
+    b.parts.iter().position(|p| {
+        if p.spec.member.is_some() {
+            p.state == Waiting && p.problem.is_some()
+        } else {
+            b.ask.is_none() && b.ready(p)
+        }
+    })
 }
 
 impl Letter {
@@ -208,7 +216,13 @@ impl Letter {
                         if let Some(&i) = b.reviews.first() {
                             Self::Review(i, b.parts[i].submissions).text(r, to)
                         } else {
-                            Some(format!("第 {} 件还没人做，请用 ranch swarm give 指派，或用 drop 放弃。", unassigned(b)? + 1))
+                            let j = waiting_for_leader(b)?;
+                            let p = &b.parts[j];
+                            if let (Some(id), Some(why)) = (&p.spec.member, &p.problem) {
+                                Some(format!("第 {} 件交给了 {id}，暂时不能开工，{why}。请处理。", j + 1))
+                            } else {
+                                Some(format!("第 {} 件还没人做，请用 ranch swarm give 指派，或用 drop 放弃。", j + 1))
+                            }
                         }
                     }
                     _ => None,
@@ -232,7 +246,7 @@ pub(super) fn leader_idle(r: &mut Room, i: usize) {
     let b = r.build.as_mut().unwrap();
     let has_work = match r.phase {
         Phase::Planning => b.ask.is_none(),
-        Phase::Building => !b.reviews.is_empty() || unassigned(b).is_some(),
+        Phase::Building => !b.reviews.is_empty() || waiting_for_leader(b).is_some(),
         Phase::Finishing => true,
         _ => false,
     };
@@ -248,7 +262,7 @@ pub(super) fn leader_idle(r: &mut Room, i: usize) {
             }
             return;
         }
-        if b.inbox[i].letters.is_empty() {
+        if b.inbox[i].is_empty() {
             b.inbox[i].push(Letter::LeaderReminder);
         }
     }

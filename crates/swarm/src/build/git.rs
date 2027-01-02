@@ -108,10 +108,11 @@ fn checkout(dir: &str, branch: &str) -> Result<()> {
 fn clean(dir: &str) -> Result<()> {
     let paths = changes(dir)?;
     if !paths.is_empty() {
-        return Err(denied(&format!(
-            "{dir} 有没提交的改动：{}",
-            paths.join("、")
-        )));
+        let mut list = paths[..paths.len().min(10)].join("、");
+        if paths.len() > 10 {
+            list.push_str(&format!(" 等 {} 个", paths.len()));
+        }
+        return Err(denied(&format!("{dir} 有没提交的改动：{list}")));
     }
     if run(dir, &["rev-parse", "--verify", "-q", "MERGE_HEAD"])?
         .status

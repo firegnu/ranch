@@ -166,7 +166,7 @@ fn execute(args: &[&str]) -> Result<Value> {
                 return Err(denied("只有用户能同意、拒绝或改上限"));
             }
             let dir = board::resolve(&root, Some(id))?;
-            if !dir.join("build.json").is_file() {
+            if !dir.join(board::BUILD_STATE).is_file() {
                 return Err(denied("只能用于分工场"));
             }
             build::decide(&dir, args[0], rest)
@@ -202,7 +202,7 @@ fn execute(args: &[&str]) -> Result<Value> {
                 return Err(usage("请写回答"));
             }
             let dir = select(&root, ids)?;
-            if dir.join("build.json").is_file() {
+            if dir.join(board::BUILD_STATE).is_file() {
                 return build::answer(&dir, &who, n, answer);
             }
             meeting::answer(&dir, &who, n, answer)
@@ -287,12 +287,12 @@ fn execute(args: &[&str]) -> Result<Value> {
                     return Err(usage("不能单独停止组长会，请停整场"));
                 }
                 let dir = board::resolve(&root, Some(parent))?;
-                if dir.join("build.json").is_file() {
+                if dir.join(board::BUILD_STATE).is_file() {
                     return build::manage(&dir, &who, op, Some(name), text);
                 }
             }
             let dir = select(&root, ids)?;
-            if dir.join("build.json").is_file() {
+            if dir.join(board::BUILD_STATE).is_file() {
                 return build::manage(&dir, &who, op, None, text);
             }
             if *op == "close" && board::is_overview(&dir) {

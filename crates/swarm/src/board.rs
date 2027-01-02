@@ -10,6 +10,7 @@ use std::{
     time::SystemTime,
 };
 
+pub(crate) const BUILD_STATE: &str = "build2.json";
 pub(crate) const LEADER: &str = "组长";
 pub(crate) const CHIEF: &str = "总组长";
 
@@ -567,8 +568,8 @@ fn failed_path(dir: &Path) -> PathBuf {
 }
 
 fn state_path(dir: &Path) -> PathBuf {
-    if dir.join("build.json").is_file() {
-        dir.join("build.json")
+    if dir.join(BUILD_STATE).is_file() {
+        dir.join(BUILD_STATE)
     } else if is_overview(dir) {
         dir.join("grouped.json")
     } else if dir != whole(dir) && failed_path(dir).is_file() {
@@ -649,7 +650,7 @@ pub(crate) fn load(dir: &Path) -> Result<Room> {
 
 pub(crate) fn save(dir: &Path, r: &Room) -> Result<()> {
     let path = if r.build.is_some() {
-        dir.join("build.json")
+        dir.join(BUILD_STATE)
     } else if r.group_count.is_some() {
         dir.join("grouped.json")
     } else {

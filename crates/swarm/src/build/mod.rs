@@ -133,6 +133,14 @@ pub(crate) struct Build {
 }
 
 impl Build {
+    fn ready(&self, p: &Part) -> bool {
+        p.state == Waiting
+            && p.spec
+                .after
+                .iter()
+                .all(|&n| self.parts[n - 1].state == Collected)
+    }
+
     fn incomplete(&self, label: &str) -> String {
         let missing = self
             .parts
@@ -315,12 +323,12 @@ impl Room {
     }
 
     fn previous(&self, j: usize) -> Option<String> {
-        let old = self.build().branches.iter().rev().find(|b| b.n == j + 1)?;
-        Some(format!(
-            "旧分支 {}，旧目录 {}。",
-            old.name,
-            self.members[old.member].worktree.as_deref()?
-        ))
+        let mut locations = String::new();
+        for old in self.build().branches.iter().filter(|b| b.n == j + 1) {
+            let path = self.members[old.member].worktree.as_deref()?;
+            locations.push_str(&format!("旧分支 {}，旧目录 {path}。", old.name));
+        }
+        (!locations.is_empty()).then_some(locations)
     }
 
     fn leave(&mut self, i: usize, dismissed: bool, why: &str) {
