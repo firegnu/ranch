@@ -156,7 +156,7 @@ pub(crate) fn close(members: &[Member]) -> (Vec<String>, Vec<String>) {
     (closed, failed)
 }
 
-#[derive(PartialEq)]
+#[derive(Default, PartialEq)]
 pub(crate) enum Status {
     Idle,
     Busy,
@@ -164,24 +164,52 @@ pub(crate) enum Status {
     Needs(&'static str),
     Gone,
     Failed,
+    #[default]
     Unknown,
 }
 
-pub(crate) fn status(name: &str, instance: &str) -> Status {
-    checked_status(name, instance).unwrap_or(Status::Unknown)
+#[derive(Default)]
+pub(crate) struct Observation {
+    pub status: Status,
+    pub recent_input: bool,
+    pub steer: bool,
+    pub failure: Option<String>,
 }
 
-pub(crate) fn checked_status(name: &str, instance: &str) -> Result<Status> {
-    inspect(name, instance).map(|(status, _, _)| status)
+impl Observation {
+    pub fn gone() -> Self {
+        Self {
+            status: Status::Gone,
+            ..Self::default()
+        }
+    }
+
+    // Only unprotected idle time counts towards reminders and new work.
+    pub fn idle(&self) -> bool {
+        self.status == Status::Idle && !self.recent_input
+    }
+
+    pub fn can_notify(&self) -> bool {
+        matches!(self.status, Status::Idle | Status::Failed) && !self.recent_input
+    }
 }
 
-pub(crate) fn inspect(name: &str, instance: &str) -> Result<(Status, bool, Option<String>)> {
+pub(crate) fn status(name: &str, instance: &str) -> Observation {
+    inspect(name, instance).unwrap_or_default()
+}
+
+pub(crate) fn inspect(name: &str, instance: &str) -> Result<Observation> {
     let Some(data) = query(name)?.filter(|v| v["instance"] == instance) else {
-        return Ok((Status::Gone, false, None));
+        return Ok(Observation::gone());
     };
-    let steer = data["supports"]["steer"] == true;
-    let failure = data["failure"]["message"].as_str().map(String::from);
-    Ok((classify(&data), steer, failure))
+    Ok(Observation {
+        status: classify(&data),
+        recent_input: data["last_human_input"]
+            .as_f64()
+            .is_some_and(|t| now() - t < 30.),
+        steer: data["supports"]["steer"] == true,
+        failure: data["failure"]["message"].as_str().map(String::from),
+    })
 }
 
 fn classify(data: &Value) -> Status {
@@ -193,12 +221,6 @@ fn classify(data: &Value) -> Status {
     }
     if data["paused"] == true {
         return Status::Needs("已被暂停");
-    }
-    if data["last_human_input"]
-        .as_f64()
-        .is_some_and(|t| now() - t < 30.)
-    {
-        return Status::Needs("用户刚在窗口里输入过");
     }
     match data["state"].as_str() {
         Some("idle") => Status::Idle,
@@ -258,9 +280,10 @@ pub(crate) fn notify_opener(r: &Room, text: &str) {
     };
     let until = awake() + 600.;
     while awake() < until {
-        match status(&r.opened_by, instance) {
+        let opener = status(&r.opened_by, instance);
+        match opener.status {
             Status::Gone => return,
-            Status::Idle | Status::Failed => {
+            _ if opener.can_notify() => {
                 if awake() >= until {
                     return;
                 }
