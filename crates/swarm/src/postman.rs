@@ -1,7 +1,7 @@
 use crate::{
     Actor, Error, Options, Result,
     board::{self, CHIEF, Member, Phase, Room, Round, awake},
-    corral::{self, Status},
+    corral::{self, Observation, Status},
     denied, grouped,
 };
 use serde_json::Value;
@@ -196,20 +196,24 @@ pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
 }
 
 // Query even members marked gone or failed at the end of the last round.
-pub(crate) fn recheck(room: &Room) -> Result<Vec<Status>> {
+pub(crate) fn recheck(room: &Room) -> Result<Vec<Observation>> {
     room.members
         .iter()
         .map(|m| {
             if m.instance.is_empty() {
-                Ok(Status::Gone)
+                Ok(Observation::gone())
             } else {
-                corral::checked_status(&m.agent, &m.instance)
+                corral::inspect(&m.agent, &m.instance)
             }
         })
         .collect()
 }
 
-pub(crate) fn begin_followup(room: &mut Room, states: &[Status], question: &str) -> Result<()> {
+pub(crate) fn begin_followup(
+    room: &mut Room,
+    states: &[Observation],
+    question: &str,
+) -> Result<()> {
     room.turns = 2;
     room.minutes = 10;
     room.elapsed = 0;
@@ -300,18 +304,18 @@ fn open_members(r: &mut Room) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn observe(r: &mut Room, states: &[Status]) {
+pub(crate) fn observe(r: &mut Room, states: &[Observation]) {
     let time = awake();
     // During a meeting wait only the chief (last in the roster) is polled.
     let start = r.members.len() - states.len();
-    for (m, status) in r.members[start..].iter_mut().zip(states) {
+    for (m, poll) in r.members[start..].iter_mut().zip(states) {
         if !m.active() && r.phase != Phase::Groups {
             continue;
         }
-        if *status != Status::Idle {
+        if !poll.idle() {
             m.idle_since = None;
         }
-        match status {
+        match poll.status {
             Status::Gone => m.problem("gone", "已经退出或同名重开"),
             Status::Failed => m.problem("failed", "出错停下了"),
             Status::Needs(s) => m.problem("needs_you", s),
@@ -319,9 +323,14 @@ pub(crate) fn observe(r: &mut Room, states: &[Status]) {
                 m.problem("needs_you", "还没启动好，请检查信任框")
             }
             Status::Unknown => m.problem("needs_you", "暂时查不到状态"),
+            _ if poll.recent_input => {
+                m.recent_input = true;
+                m.activity(poll.status == Status::Idle);
+            }
             _ if time < m.retry_at => {}
             _ => {
-                if m.pending && *status == Status::Idle {
+                m.recent_input = false;
+                if m.pending && poll.idle() {
                     m.idle_since.get_or_insert(time);
                 }
                 // Keep a missing conclusion pending so the leader can still
@@ -332,15 +341,18 @@ pub(crate) fn observe(r: &mut Room, states: &[Status]) {
                         r.mute += 1;
                     }
                 }
-                m.problem = None;
-                m.state = if m.pending { "thinking" } else { "waiting" }.into();
+                m.activity(!m.pending);
             }
         }
     }
 }
 
+fn skip_turn(m: &Member) -> bool {
+    m.state == "needs_you" || m.recent_input
+}
+
 fn available(m: &Member) -> bool {
-    m.active() && m.state != "needs_you" && !m.pending && awake() >= m.retry_at
+    m.active() && !skip_turn(m) && !m.pending && awake() >= m.retry_at
 }
 
 pub(crate) fn can_continue(r: &Room) -> bool {
@@ -348,7 +360,7 @@ pub(crate) fn can_continue(r: &Room) -> bool {
     leader.active() && members.iter().filter(|m| m.active()).count() >= 2
 }
 
-fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
+fn next(r: &mut Room, states: &[Observation]) -> Option<usize> {
     let leader = r.members.len() - 1;
     let members = &r.members[..leader];
     let enough = can_continue(r);
@@ -371,8 +383,7 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
         // Conclusions are already on the board. Open with the chief, even
         // when a user or a quoted conclusion mentions a representative.
         if r.is_meeting() && !due && !r.wrap && r.members[leader].last_turn == 0. {
-            return (available(&r.members[leader]) && states[leader] == Status::Idle)
-                .then_some(leader);
+            return (available(&r.members[leader]) && states[leader].idle()).then_some(leader);
         }
         let spent = members
             .iter()
@@ -380,7 +391,7 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
         let waiting = r
             .members
             .iter()
-            .any(|m| m.pending && !m.awaiting_first() && m.state != "needs_you");
+            .any(|m| m.pending && !m.awaiting_first() && !skip_turn(m));
         if !due && !r.wrap && waiting {
             return None;
         }
@@ -397,7 +408,7 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
             return discussion_turn(r, states, interval);
         }
     }
-    let ready = |i: usize| available(&r.members[i]) && states[i] == Status::Idle;
+    let ready = |i: usize| available(&r.members[i]) && states[i].idle();
     match r.phase {
         Phase::Concluding | Phase::Revising => {
             let m = &r.members[leader];
@@ -405,7 +416,7 @@ fn next(r: &mut Room, states: &[Status]) -> Option<usize> {
                 return ready(leader).then_some(leader);
             }
             let time = awake();
-            if states[leader] != Status::Idle
+            if !states[leader].idle()
                 || time < m.retry_at
                 || m.idle_since.is_none_or(|t| time - t < 4.)
             {
@@ -449,13 +460,13 @@ fn mentions_allow_trailing_hyphens_after_the_whole_name() {
     assert!(!mentions("@claude-2-请看", "claude"));
 }
 
-fn discussion_turn(r: &Room, states: &[Status], interval: usize) -> Option<usize> {
+fn discussion_turn(r: &Room, states: &[Observation], interval: usize) -> Option<usize> {
     let leader = r.members.len() - 1;
     let news = &r.messages[r.called_through..];
     let candidates = || {
         (0..leader).filter(|&i| {
             let m = &r.members[i];
-            m.turns_left != Some(0) && m.active() && !m.pending && m.state != "needs_you"
+            m.turns_left != Some(0) && m.active() && !m.pending && !skip_turn(m)
         })
     };
     // A user's explicit request takes priority over a routine leader turn.
@@ -473,13 +484,13 @@ fn discussion_turn(r: &Room, states: &[Status], interval: usize) -> Option<usize
     };
     let i = mention(true)
         .or_else(|| {
-            (r.since_leader >= interval && r.members[leader].state != "needs_you").then_some(leader)
+            (r.since_leader >= interval && !skip_turn(&r.members[leader])).then_some(leader)
         })
         .or_else(|| mention(false))
         .or_else(|| {
             candidates().min_by(|&a, &b| r.members[a].last_turn.total_cmp(&r.members[b].last_turn))
         })?;
-    (available(&r.members[i]) && states[i] == Status::Idle).then_some(i)
+    (available(&r.members[i]) && states[i].idle()).then_some(i)
 }
 
 fn prompt(dir: &Path, r: &Room, i: usize) -> Result<String> {
@@ -588,7 +599,7 @@ pub(crate) fn step(dir: &Path, snapshot: &Room) -> Result<()> {
             if m.active() {
                 corral::status(&m.agent, &m.instance)
             } else {
-                Status::Gone
+                Observation::gone()
             }
         })
         .collect();
@@ -606,7 +617,7 @@ pub(crate) fn step(dir: &Path, snapshot: &Room) -> Result<()> {
             // Other status queries may have taken seconds. Check this instance
             // again immediately before the send.
             let m = &r.members[i];
-            if corral::status(&m.agent, &m.instance) != Status::Idle {
+            if !corral::status(&m.agent, &m.instance).idle() {
                 target = None;
             }
         }
@@ -668,9 +679,8 @@ pub(crate) fn step(dir: &Path, snapshot: &Room) -> Result<()> {
                 current.conclude_calls -= 1;
             }
             m.retry_at = awake() + 2.;
-            if code == Some(8) {
-                m.problem("needs_you", "用户正在窗口里输入");
-            }
+            // Exit 8 skips this member during the retry delay, unlike exit 7.
+            m.recent_input = code == Some(8);
             if code == Some(10) {
                 m.problem("needs_you", "已被暂停");
             }

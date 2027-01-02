@@ -346,6 +346,53 @@ fn a_silent_turn_yields_to_the_next_member() {
 }
 
 #[test]
+fn recent_input_skips_turns_without_hiding_real_problems() {
+    let h = Home::new();
+    for name in ["claude", "codex", "leader"] {
+        h.file(&format!("{name}.input_age"), "29");
+    }
+    h.file("leader.state", "blocked");
+    h.file("codex.paused", "yes");
+    let s = h.start("claude,codex");
+    let m = &s["members"];
+    let r = h.until(|r| r["members"][2]["state"] == "needs_you");
+    assert_eq!(r["members"][0]["state"], "thinking");
+    assert!(r["members"][0]["problem"].is_null());
+    assert_eq!(r["members"][1]["state"], "needs_you");
+    assert_eq!(r["members"][1]["problem"], "已被暂停");
+    assert_eq!(r["members"][2]["problem"], "卡在确认框上");
+
+    // Skip the explicitly requested member, just as before.
+    h.file("claude.state", "idle");
+    h.file("codex.paused", "");
+    h.file("codex.input_age", "31");
+    h.file("codex.state", "idle");
+    h.run(None, &["tell", "@claude 请核对"], 0);
+    h.run(Some(&m[0]), &["say", "甲"], 0);
+    h.run(Some(&m[1]), &["say", "乙"], 0);
+    let r = h.until(|r| {
+        r["members"][1]["turns_left"] != m[1]["turns_left"] && !h.read("codex.sent").is_empty()
+    });
+    assert_eq!(r["members"][0]["state"], "waiting");
+    assert!(r["members"][0]["problem"].is_null());
+    assert!(h.read("claude.attempt").is_empty());
+
+    // Don't wait for a pending reply from a member the user just touched.
+    // Input racing the pre-send check (exit 8) must also leave no alert.
+    h.file("codex.input_age", "1");
+    h.file("claude.refuse", "8");
+    h.file("claude.input_age", "31");
+    h.until(|_| !h.read("claude.attempt").is_empty());
+    let r = h.until(|r| r["members"][0]["turns_left"] == m[0]["turns_left"]);
+    assert_eq!(r["members"][0]["state"], "waiting");
+    assert!(r["members"][0]["problem"].is_null());
+    h.file("claude.refuse", "");
+    h.until(|_| !h.read("claude.sent").is_empty());
+    h.run(None, &["stop"], 0);
+    h.until(|r| r["postman"] == "exited");
+}
+
+#[test]
 fn blocked_member_does_not_prevent_the_others_from_speaking() {
     let h = Home::new();
     let s = h.start("agy,codex");

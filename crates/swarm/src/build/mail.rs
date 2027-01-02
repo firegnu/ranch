@@ -2,7 +2,7 @@ use super::{Build, State::*};
 use crate::{
     Actor, Result,
     board::{self, Phase, Question, Room, awake, now},
-    corral::{self, Status},
+    corral::{self, Observation, Status},
     denied, postman,
 };
 use serde::{Deserialize, Serialize};
@@ -167,10 +167,11 @@ pub(super) fn consult(dir: &Path, r: &mut Room, text: &str) -> Result<Value> {
 
 fn building_reminder(r: &Room) -> Option<String> {
     let b = r.build();
+    // Recent input never counted as busy for the leader's reminders.
     let busy: Vec<_> = r
         .members
         .iter()
-        .filter(|m| m.state == "thinking")
+        .filter(|m| m.state == "thinking" && !m.recent_input)
         .map(|m| m.id.as_str())
         .collect();
     let mut notes = Vec::new();
@@ -320,18 +321,21 @@ pub(super) fn remind(r: &mut Room, i: usize, j: usize) {
 }
 
 // None is the opener. A new member can be added between polling and receipt.
-pub(super) fn send(r: &mut Room, to: Option<usize>, status: &Status, steer: bool) -> Option<Child> {
+pub(super) fn send(r: &mut Room, to: Option<usize>, poll: &Observation) -> Option<Child> {
     let b = r.build();
     let (name, inbox) = match to {
         Some(i) => (&r.members[i].agent, &b.inbox[i]),
         None => (&r.opened_by, &b.opener),
     };
-    let interrupt = *status == Status::Busy && steer && to.is_some() && !inbox.idle_only;
-    if awake() < inbox.retry_at
-        || !(*status == Status::Idle || interrupt || (to.is_none() && *status == Status::Failed))
-    {
+    if poll.recent_input || awake() < inbox.retry_at {
         return None;
     }
+    let interrupt = match poll.status {
+        Status::Idle => false,
+        Status::Failed if to.is_none() => false,
+        Status::Busy if poll.steer && to.is_some() && !inbox.idle_only => true,
+        _ => return None,
+    };
     let next = inbox
         .letters
         .iter()

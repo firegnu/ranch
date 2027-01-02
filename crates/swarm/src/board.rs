@@ -97,6 +97,8 @@ pub(crate) struct Member {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_tick: Option<f64>,
     pub retry_at: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recent_input: bool,
     pub reviewed: bool,
 }
 
@@ -127,6 +129,7 @@ impl Member {
             idle_since: None,
             started_tick: None,
             retry_at: 0.,
+            recent_input: false,
             reviewed: false,
         }
     }
@@ -166,6 +169,11 @@ impl Member {
             self.pending = false;
             self.can_say = false;
         }
+    }
+
+    pub fn activity(&mut self, idle: bool) {
+        self.problem = None;
+        self.state = if idle { "waiting" } else { "thinking" }.into();
     }
 
     pub fn public(&self) -> Value {

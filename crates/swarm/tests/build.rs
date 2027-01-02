@@ -749,8 +749,22 @@ fn next_part_reports_a_stalled_writer_once_and_recovers() {
 fn one_writer_switches_cleanly_from_latest_result_after_a_drop() {
     let mut b = Build::new();
     b.open("", &[]);
+    fs::write(b.path("pi.input_age"), "29").unwrap();
+    fs::write(b.path("pi.steer"), "yes").unwrap();
     b.start(json!({"text":"顺着做","members":[{"kind":"pi","id":"pi"}],
         "parts":[{"title":"甲","member":"pi"},{"title":"乙","member":"pi"},{"title":"丙","member":"pi"}]}));
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|_| b.sent("leader").contains("同意"));
+    b.run("", &["tell", "@pi 留意第一件"], "", 0);
+    b.advance(2);
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["members"][1]["state"], "thinking");
+    assert!(s["members"][1]["problem"].is_null());
+    assert!(!b.path("pi.attempt").exists());
+    fs::write(b.path("pi.input_age"), "31").unwrap();
+    b.until(|_| b.sent("pi").contains("留意第一件"));
+    fs::remove_file(b.path("pi.steer")).unwrap();
+
     b.commit("out.pi", "base", "first");
     b.run("pi", &["done", REPORT], "", 0);
     let s = b.run("", &["show"], "", 0);
@@ -759,7 +773,19 @@ fn one_writer_switches_cleanly_from_latest_result_after_a_drop() {
     b.lead(&["take", "1"]);
     b.advance(2);
     assert_eq!(b.git("out.pi", &["branch", "--show-current"]), "result.1\n");
+    fs::write(b.path("pi.input_age"), "29").unwrap();
     fs::write(b.path("pi.state"), "idle").unwrap();
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.advance(2);
+    b.advance(2);
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["members"][1]["state"], "waiting");
+    assert!(s["members"][1]["problem"].is_null());
+    assert_eq!(s["parts"][1]["state"], "waiting");
+    assert!(s["parts"][1]["problem"].is_null());
+    assert!(!b.sent("leader").contains("不能开工"));
+    assert_eq!(b.git("out.pi", &["branch", "--show-current"]), "result.1\n");
+    fs::write(b.path("pi.input_age"), "31").unwrap();
     let s = b.until(|r| r["parts"][1]["state"] == "working");
     assert_eq!(s["members"][1]["part"], 2);
     b.until(|_| b.sent("pi").contains("请做第 2 件"));

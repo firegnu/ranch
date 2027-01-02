@@ -2,7 +2,7 @@ use super::{Build, State::*, git, mail, plan};
 use crate::{
     Actor, Error, Options, Result,
     board::{self, Phase, Room, awake},
-    corral::{self, Status},
+    corral::{self, Observation, Status},
     denied, postman, roster, usage,
 };
 use serde_json::Value;
@@ -281,12 +281,13 @@ impl Build {
     }
 }
 
-fn observe(r: &mut Room, i: usize, status: &Status, failure: Option<String>) {
+fn observe(r: &mut Room, i: usize, poll: &Observation) {
     let m = &mut r.members[i];
-    if *status != Status::Idle {
+    m.recent_input = poll.recent_input;
+    if !poll.idle() {
         m.idle_since = None;
     }
-    match status {
+    match poll.status {
         Status::Starting if m.started_tick.is_none_or(|t| awake() - t >= 30.) => {
             let why = "还没启动好，请检查信任框";
             m.problem("needs_you", why);
@@ -297,9 +298,9 @@ fn observe(r: &mut Room, i: usize, status: &Status, failure: Option<String>) {
             }
             return;
         }
-        Status::Idle if m.is_leader() => return mail::leader_idle(r, i),
+        Status::Idle if m.is_leader() && !poll.recent_input => return mail::leader_idle(r, i),
         Status::Failed if m.is_leader() => {
-            let why = failure.as_deref().unwrap_or("出错停下了");
+            let why = poll.failure.as_deref().unwrap_or("出错停下了");
             if m.state != "stuck" || m.problem.as_deref() != Some(why) {
                 m.problem("stuck", why);
                 r.build_mut()
@@ -309,17 +310,14 @@ fn observe(r: &mut Room, i: usize, status: &Status, failure: Option<String>) {
         }
         Status::Gone if !m.is_leader() => return r.leave(i, false, "已经退出或同名重开"),
         Status::Gone => m.problem("gone", "已经退出或同名重开"),
-        Status::Failed => m.problem("stuck", failure.as_deref().unwrap_or("出错停下了")),
+        Status::Failed => m.problem("stuck", poll.failure.as_deref().unwrap_or("出错停下了")),
         Status::Needs(why) => m.problem("needs_you", why),
         Status::Unknown => m.problem("needs_you", "暂时查不到状态"),
         _ => {
-            m.problem = None;
-            m.state = if *status == Status::Idle {
-                "waiting"
-            } else {
-                "thinking"
+            m.activity(poll.status == Status::Idle);
+            if poll.recent_input {
+                return;
             }
-            .into();
         }
     }
     if m.is_leader() {
@@ -332,7 +330,7 @@ fn observe(r: &mut Room, i: usize, status: &Status, failure: Option<String>) {
     if state == Submitted {
         return;
     }
-    match status {
+    match poll.status {
         Status::Failed if state == Working => {
             let why = r.members[i].problem.clone().unwrap();
             let b = r.build_mut();
@@ -368,13 +366,10 @@ fn serve(dir: &Path, mut live: fs::File) -> Result<Value> {
             agents.push((None, &snapshot.opened_by, instance));
         }
         let mut states = parallel(agents, |(i, name, instance)| {
-            (
-                i,
-                corral::inspect(name, instance).unwrap_or((Status::Unknown, false, None)),
-            )
+            (i, corral::status(name, instance))
         });
         // Decide whether to remind an idle leader using this poll's writer states.
-        if matches!(states.first(), Some((Some(0), (Status::Idle, ..)))) {
+        if matches!(states.first(), Some((Some(0), poll)) if poll.idle()) {
             states.rotate_left(1);
         }
         let lock = board::write_lock(dir)?;
@@ -398,26 +393,26 @@ fn serve(dir: &Path, mut live: fs::File) -> Result<Value> {
         }
         let mut idle = Vec::new();
         let mut sends = Vec::new();
-        for (i, (status, steer, failure)) in states {
+        for (i, poll) in states {
             if let Some(i) = i {
                 if !r.members[i].active() {
                     continue;
                 }
-                observe(&mut r, i, &status, failure);
-                if status == Status::Idle {
+                observe(&mut r, i, &poll);
+                if poll.idle() {
                     idle.push(i);
                 }
-                if r.members[i].is_leader() && status == Status::Gone {
+                if r.members[i].is_leader() && poll.status == Status::Gone {
                     break;
                 }
-            } else if status == Status::Gone {
+            } else if poll.status == Status::Gone {
                 for q in &mut r.questions {
                     if q.answer.is_none() {
                         q.to = None;
                     }
                 }
             }
-            if let Some(child) = mail::send(&mut r, i, &status, steer) {
+            if let Some(child) = mail::send(&mut r, i, &poll) {
                 sends.push((i, child));
             }
         }

@@ -4,6 +4,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     process::exit,
+    time::SystemTime,
 };
 
 fn main() {
@@ -68,7 +69,16 @@ fn main() {
     };
     let failure = read("failure");
     let failure = if failure.is_empty() { "null" } else { &failure };
+    let paused = !read("paused").is_empty();
+    let steer = !read("steer").is_empty();
+    let input = match read("input_age").parse::<f64>() {
+        Ok(age) => {
+            let now = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_secs_f64();
+            (now - age).to_string()
+        }
+        Err(_) => "null".into(),
+    };
     println!(
-        r#"{{"ok":true,"name":"{name}","instance":"{instance}","state":"{state}","child_sandbox":{sandbox},"failure":{failure}}}"#
+        r#"{{"ok":true,"name":"{name}","instance":"{instance}","state":"{state}","child_sandbox":{sandbox},"failure":{failure},"paused":{paused},"last_human_input":{input},"supports":{{"steer":{steer}}}}}"#
     );
 }

@@ -1087,10 +1087,12 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
 | `end_reason` | 未结束为 `null`。`done` 结论改定、`stopped` 被叫停、`timeout` 到最后期限、`failed` 无法继续（组长没了、参加者不足两人或组长重叫后仍未交稿）。有无结论以 `conclusion` 为准 |
 | `postman` | 当前轮的邮差。`running` 正在跑（含结束后等着通知开场者）、`lost` 邮差意外退出（不会再叫人，可以先 `stop` 再 `close`）、`exited` 正常收工 |
 | 成员 `kind`、`model`、`effort` | 参加者和组长都有。种类按名字和角色给出，组长固定为 `claude`。模型和强度是开场时指定的，未指定或旧版开的场给 `null` |
-| 成员 `state` | `waiting` 等着、`thinking` 正在想、`needs_you` 需要用户处理（确认框、被暂停、用户正在窗口打字）、`failed` 出错停下、`gone` 已退出或同名重开。后三种的 `problem` 给一句原因 |
+| 成员 `state` | `waiting` 等着、`thinking` 正在想、`needs_you` 需要用户处理（如确认框、被暂停）、`failed` 出错停下、`gone` 已退出或同名重开。后三种的 `problem` 给一句原因 |
 | 留言 `role` | `member` 参加者、`leader` 组长、`user` 用户在 corral 外插话、`opener` 开场的 agent 插话（`from` 是它的名字，如 `ranch/main`）。其他 agent 插话会被拒绝 |
 | `last_n` | 留言板最后一条的编号，尚无留言为 0。`--after N` 只筛选 `messages`，其他字段照给 |
 | `draft`、`conclusion` | 这一轮的初稿和最近一次定稿的 Markdown 原文，未交为 `null` |
+
+讨论、分组、追问和分工写里，用户操作过窗口的 30 秒内照旧不送话，分工写也不换分支。R100 起，成员照常显示状态，不因此标 `needs_you` 或填写 `problem`。字段不变，paddock 不用改。
 
 `round` 是当前轮次，第一次为 1，每次追问加 1。`round_started_at` 是这一轮开始的时间。旧版开的场也能看、能追问，没追问过的算第 1 轮。`rounds` 按先后记录每轮的结果，`first_n` 是该轮第一条留言的编号，跨轮连续编号。第一轮的 `question` 为 `null`，之后是追问原文。尚未结束的那一轮，`ended_at`、`end_reason`、`conclusion` 都是 `null`。下面是刚开始追问时的轮次记录。
 

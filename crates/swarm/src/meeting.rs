@@ -60,7 +60,7 @@ pub(crate) fn question(
             return Err(denied("整场最多往上问三个问题"));
         }
         if let Some((name, instance)) = board::read_state(&dir)?.advisor
-            && corral::status(&name, &instance) != Status::Gone
+            && corral::status(&name, &instance).status != Status::Gone
         {
             to = Some(name);
         }
@@ -234,11 +234,11 @@ pub(crate) fn wait(top: &Path, snapshot: &Room, wait: &Waiting) -> Result<()> {
 
     if awake() - wait.started_tick >= WAIT_SECONDS {
         r.resume();
-    } else if let Some((name, status)) = advisor {
+    } else if let Some((name, poll)) = advisor {
         let q = r.questions.last_mut().unwrap();
-        if status == Status::Gone {
+        if poll.status == Status::Gone {
             q.to = None;
-        } else if matches!(status, Status::Idle | Status::Failed) && !wait.sent {
+        } else if poll.can_notify() && !wait.sent {
             let id = r.id.strip_suffix("/top").unwrap();
             let text = format!(
                 "swarm {id} 总组长第 {} 问：{}\n缺材料请直接答，要拿主意请转问用户。用 ranch swarm answer {id} {} '回答'。回答不等于用户批准。",
