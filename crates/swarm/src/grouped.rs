@@ -298,7 +298,7 @@ fn brief(path: &Path, r: &Room) -> Result<Value> {
 }
 
 pub(crate) fn overview(dir: &Path, root: &Room) -> Result<Value> {
-    let mut out = root.public(board::postman(dir, root)?, 0);
+    let mut out = root.public(dir, 0)?;
     if !root.done() {
         out["elapsed"] = json!((awake() - root.started_tick) as u64);
     }

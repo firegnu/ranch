@@ -1,12 +1,12 @@
 //! All corral access goes through the public command on PATH.
 use crate::{
     Error, Result,
-    board::{CHIEF, LEADER, Member, Room, awake, now},
+    board::{CHIEF, LEADER, Member, Notice, Room, awake, now},
     denied, roster,
 };
 use serde_json::Value;
 use std::{
-    io,
+    io::{self, Seek},
     process::{Child, Command, Stdio},
     thread,
     time::Duration,
@@ -171,6 +171,7 @@ pub(crate) enum Status {
 #[derive(Default)]
 pub(crate) struct Observation {
     pub status: Status,
+    paused: bool,
     pub recent_input: bool,
     pub steer: bool,
     pub failure: Option<String>,
@@ -204,6 +205,7 @@ pub(crate) fn inspect(name: &str, instance: &str) -> Result<Observation> {
     };
     Ok(Observation {
         status: classify(&data),
+        paused: data["paused"] == true,
         recent_input: data["last_human_input"]
             .as_f64()
             .is_some_and(|t| now() - t < 30.),
@@ -235,8 +237,12 @@ pub(crate) fn send(name: &str, text: &str) -> io::Result<Child> {
     deliver(name, text, false)
 }
 
+fn send_command(name: &str, text: &str) -> Command {
+    command(&["send", name, text, "--timeout", "1"])
+}
+
 pub(crate) fn deliver(name: &str, text: &str, steer: bool) -> io::Result<Child> {
-    let mut cmd = command(&["send", name, text, "--timeout", "1"]);
+    let mut cmd = send_command(name, text);
     if steer {
         cmd.arg("--steer");
     }
@@ -256,7 +262,7 @@ pub(crate) fn receipt(mut child: Child) -> Option<i32> {
     None
 }
 
-pub(crate) fn notify(r: &Room, round: usize) {
+pub(crate) fn notice_text(r: &Room, round: usize) -> String {
     let result = if round == 1 {
         "已结束".into()
     } else {
@@ -267,35 +273,45 @@ pub(crate) fn notify(r: &Room, round: usize) {
         }
         result
     };
-    let text = format!(
+    format!(
         "swarm {} {result}，请用 ranch swarm show {} 查看结果。",
         r.id, r.id
-    );
-    notify_opener(r, &text);
+    )
 }
 
-pub(crate) fn notify_opener(r: &Room, text: &str) {
-    let Some(instance) = &r.opener_instance else {
-        return;
-    };
-    let until = awake() + 600.;
-    while awake() < until {
-        let opener = status(&r.opened_by, instance);
-        match opener.status {
-            Status::Gone => return,
-            _ if opener.can_notify() => {
-                if awake() >= until {
-                    return;
-                }
-                let Ok(child) = send(&r.opened_by, text) else {
-                    return;
-                };
-                if !matches!(receipt(child), Some(7 | 8 | 10)) {
-                    return;
-                }
-            }
-            _ => {}
+pub(crate) fn notify_opener(name: &str, instance: &str, text: &str) -> Notice {
+    loop {
+        let opener = status(name, instance);
+        if opener.status == Status::Gone {
+            return Notice::Gone { at: now() };
+        }
+        if !opener.paused
+            && opener.can_notify()
+            && let Ok(Some(result)) = send_notice(name, instance, text)
+        {
+            return result;
         }
         thread::sleep(Duration::from_secs(2));
     }
+}
+
+// Only failures before spawn and explicit refusals are safe to retry.
+fn send_notice(name: &str, instance: &str, text: &str) -> io::Result<Option<Notice>> {
+    let mut out = tempfile::tempfile()?;
+    let child = send_command(name, text).stdout(out.try_clone()?).spawn()?;
+    let at = now();
+    let code = receipt(child);
+    if matches!(code, Some(7 | 8 | 10)) {
+        return Ok(None);
+    }
+    if code == Some(0)
+        && out.rewind().is_ok()
+        && let Ok(reply) = serde_json::from_reader::<_, Value>(out)
+        && reply["ok"] == true
+        && reply["instance"] == instance
+        && reply["confirmed"] == true
+    {
+        return Ok(Some(Notice::Sent { at: now() }));
+    }
+    Ok(Some(Notice::Unconfirmed { at }))
 }

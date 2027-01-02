@@ -6,15 +6,16 @@ mod mail;
 mod plan;
 mod run;
 
+pub(crate) use mail::summary;
 pub(crate) use plan::decide;
 pub(crate) const AGENTS: usize = 4;
 pub(crate) const MINUTES: u32 = 60;
-pub(crate) use run::open;
+pub(crate) use run::{open, stop_lost};
 
 use crate::{
     Actor, Result,
     board::{self, Message, Phase, Room, awake, now},
-    close_members, corral, denied, usage,
+    close_members, corral, denied, postman, usage,
 };
 use State::*;
 use serde::{Deserialize, Serialize};
@@ -432,7 +433,7 @@ impl Room {
         }
     }
 
-    fn end_build(&mut self, dir: &Path, reason: &str) -> Result<()> {
+    fn end_build(&mut self, dir: &Path, reason: &str, direct_reply: bool) -> Result<()> {
         git::abort(self)?;
         self.elapsed = self.build_seconds() as u64;
         self.build_mut().ask = None;
@@ -472,6 +473,9 @@ impl Room {
             Err(_) => b.opener_note("未能核对主仓库工作区，请检查。".into()),
         }
         self.finish(reason);
+        if direct_reply && stopped.is_ok() {
+            self.notices.insert(1, board::Notice::Sent { at: now() });
+        }
         board::save(dir, self)?;
         if matches!(reason, "timeout" | "failed") {
             Ok(())
@@ -649,7 +653,7 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
         ["consult", question] => return mail::consult(dir, &mut r, question.trim()),
         ["halt", why] if !why.trim().is_empty() => {
             r.leader_log(dir, why.to_string())?;
-            r.end_build(dir, "halted")?;
+            r.end_build(dir, "halted", false)?;
         }
         ["conclude"] => {
             if r.phase != Phase::Finishing {
@@ -676,7 +680,7 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
             } else {
                 format!("{missing}\n{input}")
             });
-            r.end_build(dir, "done")?;
+            r.end_build(dir, "done", false)?;
         }
         _ => return Err(usage(crate::USAGE)),
     }
@@ -718,13 +722,15 @@ pub(crate) fn manage(
     }
     if op == "stop" && name.is_none() {
         let lost = board::postman(dir, &r)? == "lost";
-        r.end_build(dir, "stopped")?;
-        drop(lock);
-        if lost && role == "opener" {
+        if lost && role == "user" && r.opener_instance.is_some() {
+            drop(lock);
+            return postman::launch("__stop_build", &[&r.id]);
+        }
+        let direct_reply = lost && role == "opener";
+        r.end_build(dir, "stopped", direct_reply)?;
+        if direct_reply {
             // The opener cannot become idle for corral send until stop returns.
             return Ok(json!({"ok":true,"id":r.id,"message":mail::summary(&r)}));
-        } else if lost {
-            mail::notify(&r);
         }
         return Ok(json!({"ok":true,"id":r.id}));
     }

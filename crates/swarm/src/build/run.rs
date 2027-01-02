@@ -5,7 +5,7 @@ use crate::{
     corral::{self, Observation, Status},
     denied, postman, roster, usage,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, Write},
@@ -125,7 +125,7 @@ pub(crate) fn open(root: &Path, who: Actor, args: &[&str]) -> Result<Value> {
         return Err(e);
     }
     drop(reservation);
-    let _ = writeln!(io::stdout().lock(), "{}", r.public("running", 0));
+    let _ = writeln!(io::stdout().lock(), "{}", r.public(&dir, 0)?);
     drop(lock);
     serve(&dir, live)
 }
@@ -347,7 +347,22 @@ fn observe(r: &mut Room, i: usize, poll: &Observation) {
     }
 }
 
-fn serve(dir: &Path, mut live: fs::File) -> Result<Value> {
+// Take the lost postman's lock before publishing the end of the build. As on
+// open, the caller only waits for the first line, not the opener's receipt.
+pub(crate) fn stop_lost(dir: &Path) -> Result<Value> {
+    let lock = board::write_lock(dir)?;
+    let mut r = board::load(dir)?;
+    if r.build.is_none() || r.done() || board::postman(dir, &r)? != "lost" {
+        return Err(denied("只能接手停止邮差已退出的分工场"));
+    }
+    let live = board::lock(dir, &r.current().lock_name())?;
+    r.end_build(dir, "stopped", false)?;
+    drop(lock);
+    let _ = writeln!(io::stdout().lock(), "{}", json!({"ok":true,"id":r.id}));
+    postman::notify(dir, 1, live)
+}
+
+fn serve(dir: &Path, live: fs::File) -> Result<Value> {
     loop {
         let snapshot = board::read_state(dir)?;
         if snapshot.done() {
@@ -379,7 +394,7 @@ fn serve(dir: &Path, mut live: fs::File) -> Result<Value> {
         }
         r.elapsed = r.build_seconds() as u64;
         if r.expired() {
-            r.end_build(dir, "timeout")?;
+            r.end_build(dir, "timeout", false)?;
             break;
         }
         if r.phase != Phase::Planning
@@ -418,7 +433,7 @@ fn serve(dir: &Path, mut live: fs::File) -> Result<Value> {
         }
         let gone = r.members[0].state == "gone";
         if gone {
-            r.end_build(dir, "failed")?;
+            r.end_build(dir, "failed", false)?;
         } else if r.phase == Phase::Building {
             start_ready(dir, &mut r, &idle)?;
         } else {
@@ -441,7 +456,5 @@ fn serve(dir: &Path, mut live: fs::File) -> Result<Value> {
         }
         thread::sleep(Duration::from_millis(500));
     }
-    mail::notify(&board::load(dir)?);
-    live.write_all(b"exited\n")?;
-    Ok(Value::Null)
+    postman::notify(dir, 1, live)
 }

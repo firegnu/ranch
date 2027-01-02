@@ -69,6 +69,7 @@ pub(crate) fn new_room(id: String, who: &Actor, options: &Options, members: Vec<
         opener_instance: who.instance.clone(),
         first: Round::new(1, None, 1),
         followups: Vec::new(),
+        notices: Default::default(),
         started_tick: awake(),
         elapsed: 0,
         phase: Phase::FirstRound,
@@ -135,7 +136,7 @@ pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
     if board::is_grouped(dir) && !board::is_overview(dir) {
         return Err(denied("请用 ask 追问整场，不能直接追问某一组"));
     }
-    let previous = board::read_state(dir)?;
+    let mut previous = board::read_state(dir)?;
     if previous.build.is_some() {
         return Err(denied("分工场不支持追问"));
     }
@@ -168,6 +169,10 @@ pub(crate) fn ask(dir: &Path, who: Actor, question: &str) -> Result<Value> {
     }
     if previous.current().number != room.current().number {
         return Err(denied("已经有人追问了"));
+    }
+    if meeting.is_some() {
+        // An earlier round may have recorded its receipt during recheck.
+        previous = board::read_state(dir)?;
     }
     begin_followup(&mut room, &states, question)?;
     let live = board::lock(dir, &room.current().lock_name())?;
@@ -262,15 +267,27 @@ pub(crate) fn begin_followup(
 
 fn run(dir: &Path, room: Room, live: fs::File) -> Result<Value> {
     // The parent reads one line then exits. The postman owns no terminal.
-    let _ = writeln!(io::stdout().lock(), "{}", room.public("running", 0));
+    let _ = writeln!(io::stdout().lock(), "{}", room.public(dir, 0)?);
     let round = room.current().number;
     drop(room);
     discuss(dir, round)?;
     notify(dir, round, live)
 }
 
-fn notify(dir: &Path, round: usize, mut live: fs::File) -> Result<Value> {
-    corral::notify(&board::read_state(dir)?, round);
+pub(crate) fn notify(dir: &Path, round: usize, mut live: fs::File) -> Result<Value> {
+    let room = board::read_state(dir)?;
+    if let Some(instance) = &room.opener_instance {
+        let text = if room.build.is_some() {
+            crate::build::summary(&board::load(dir)?)
+        } else {
+            corral::notice_text(&room, round)
+        };
+        let result = corral::notify_opener(&room.opened_by, instance, &text);
+        let _lock = board::write_lock(dir)?;
+        let mut latest = board::read_state(dir)?;
+        latest.notices.insert(round, result);
+        board::save(dir, &latest)?;
+    }
     // Only a normal exit leaves this mark. The lock also covers the
     // time spent waiting to notify the opener after the discussion.
     live.write_all(b"exited\n")?;
@@ -629,6 +646,8 @@ pub(crate) fn step(dir: &Path, snapshot: &Room) -> Result<()> {
     if latest.board_bytes != r.board_bytes || latest.phase != phase {
         return Ok(());
     }
+    // A receipt for a previous round changes neither the phase nor the board.
+    r.notices.extend(latest.notices);
     let Some(i) = target else {
         return board::save(dir, &r);
     };

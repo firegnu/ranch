@@ -1135,6 +1135,59 @@ fn conflicts_are_free_and_third_manual_return_is_rejected() {
 }
 
 #[test]
+fn r101_user_stop_after_lost_postman_returns_before_delivery() {
+    use std::io::{BufRead, BufReader};
+    use std::time::{Duration, Instant};
+
+    let mut b = Build::new();
+    fs::write(b.path("main.instance"), "i-main").unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let ranch = exe.parent().unwrap().parent().unwrap().join("ranch");
+    let mut child = b
+        .command(&ranch)
+        .env("CORRAL_NAME", "lab/main")
+        .env("CORRAL_INSTANCE", "i-main")
+        .args(["swarm", "__build", "--task-file", "task.md", "--cwd", "out"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let opened: Value = serde_json::from_str(&line).unwrap();
+    b.id = opened["id"].as_str().unwrap().into();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    b.until(|r| r["postman"] == "lost");
+    let mut stop = b
+        .command(&ranch)
+        .args(["swarm", "stop", &b.id])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while stop.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let returned = stop.try_wait().unwrap().is_some();
+    let waiting = b.run("", &["show", &b.id], "", 0);
+    assert!(b.sent("main").is_empty());
+    fs::write(b.path("main.state"), "idle").unwrap();
+    let output = stop.wait_with_output().unwrap();
+    assert!(returned, "stop waited for the busy opener");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(waiting["end_reason"], "stopped");
+    assert_eq!(waiting["notice"], json!({"state":"waiting","at":null}));
+    assert_eq!(waiting["postman"], "running");
+    let end = b.until(|r| r["postman"] == "exited");
+    assert_eq!(end["notice"]["state"], "sent");
+    assert!(end["notice"]["at"].is_number());
+    assert_eq!(b.sent("main").lines().count(), 1);
+    assert!(b.sent("main").contains("已结束，收进 0 份"));
+}
+
+#[test]
 fn timeout_stop_and_lost_postman_preserve_uncollected_work() {
     use std::io::{BufRead, BufReader};
     for reason in ["timeout", "stopped", "lost"] {

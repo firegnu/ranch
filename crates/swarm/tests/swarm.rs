@@ -583,6 +583,112 @@ fn completed(h: &Home, opener: Option<&Value>) -> Value {
     h.until(|r| r["postman"] == "exited")
 }
 
+fn busy_opener(h: &Home) -> Value {
+    h.file("main.instance", "original");
+    let opener = json!({"agent":"ranch/main","instance":"original"});
+    let args = ["start", "题目", "--with", "claude,codex"];
+    h.run(Some(&opener), &args, 0);
+    h.run(None, &["stop"], 0);
+    // One status check at startup, then at least one while waiting to notify.
+    h.until(|_| h.read("main.status").lines().count() >= 2)
+}
+
+#[test]
+fn r101_busy_opener_receives_one_notice_when_idle() {
+    let h = Home::new();
+    let waiting = busy_opener(&h);
+    assert!(h.read("main.attempt").is_empty());
+    h.file("main.state", "idle");
+    let end = h.until(|r| r["postman"] == "exited");
+    assert!(waiting["ended_at"].is_number());
+    assert_eq!(waiting["postman"], "running");
+    assert_eq!(waiting["notice"], json!({"state":"waiting","at":null}));
+    assert_eq!(end["notice"]["state"], "sent");
+    assert!(end["notice"]["at"].as_f64().unwrap() >= end["ended_at"].as_f64().unwrap());
+    assert_eq!(h.read("main.sent").lines().count(), 1);
+}
+
+#[test]
+fn r101_replaced_opener_and_unconfirmed_delivery_are_final() {
+    for (state, count) in [("gone", 0), ("unconfirmed", 1)] {
+        let h = Home::new();
+        busy_opener(&h);
+        if state == "gone" {
+            h.file("main.instance", "replacement");
+        } else {
+            h.file("main.unknown", "yes");
+        }
+        h.file("main.state", "idle");
+        let end = h.until(|r| r["postman"] == "exited");
+        assert_eq!(end["notice"]["state"], state);
+        assert!(end["notice"]["at"].as_f64().unwrap() >= end["ended_at"].as_f64().unwrap());
+        assert_eq!(h.read("main.attempt").lines().count(), count);
+        assert_eq!(h.read("main.sent").lines().count(), count);
+    }
+}
+
+#[test]
+fn r101_two_pending_notices_survive_follow_up_and_close() {
+    let h = Home::new();
+    h.file("main.instance", "original");
+    h.file("main.unconfirmed", "第 2 轮");
+    let opener = json!({"agent":"ranch/main","instance":"original"});
+    let first = completed(&h, Some(&opener));
+    let id = first["id"].as_str().unwrap();
+    let asked = h.run(None, &["ask", id, "还有呢？"], 0);
+    h.run(None, &["stop", id], 0);
+    h.run(None, &["close", id], 0);
+    let closed = h.run(None, &["show", id], 0);
+    assert!(h.read("main.sent").is_empty());
+    let dir = format!(".ranch/swarm/{id}");
+    let start = Instant::now();
+    h.file("main.state", "idle");
+    while h.read(&format!("{dir}/postman.lock")).is_empty()
+        || h.read(&format!("{dir}/postman-2.lock")).is_empty()
+    {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        if !h.read("main.sent").is_empty() {
+            h.file("main.state", "idle");
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
+    let sent = h.read("main.sent");
+    assert_eq!(sent.lines().count(), 2);
+    assert_eq!(sent.matches(&format!("swarm {id} 已结束")).count(), 1);
+    assert_eq!(sent.matches("第 2 轮追问已结束").count(), 1);
+    assert_eq!(first["notice"]["state"], "waiting");
+    assert_eq!(asked.get("notice"), Some(&Value::Null));
+    assert_eq!(closed["notice"]["state"], "waiting");
+    let end = h.run(None, &["show", id], 0);
+    assert_eq!(end["phase"], "closed");
+    assert_eq!(end["notice"]["state"], "unconfirmed");
+    let state: Value = serde_json::from_str(&h.read(&format!("{dir}/state.json"))).unwrap();
+    assert_eq!(state["notices"]["1"]["state"], "sent");
+    assert_eq!(state["notices"]["2"], end["notice"]);
+}
+
+#[test]
+fn r101_user_and_legacy_rooms_distinguish_none_from_null() {
+    let h = Home::new();
+    let s = h.start("claude,codex");
+    let id = s["id"].as_str().unwrap();
+    h.run(None, &["stop"], 0);
+    let end = h.until(|r| r["postman"] == "exited");
+    assert_eq!(s.get("notice"), Some(&Value::Null));
+    assert_eq!(end["notice"], json!({"state":"none","at":null}));
+    let path = format!(".ranch/swarm/{id}/state.json");
+    let mut old: Value = serde_json::from_str(&h.read(&path)).unwrap();
+    old.as_object_mut().unwrap().remove("notices");
+    h.file(&path, &old.to_string());
+    let show = h.run(None, &["show"], 0);
+    assert_eq!(show.get("notice"), Some(&Value::Null));
+    let ls = h.run(None, &["ls"], 0);
+    assert!(ls["swarms"][0].get("notice").is_none());
+    h.run(None, &["close"], 0);
+    let closed = h.run(None, &["show", id], 0);
+    assert_eq!(closed.get("notice"), Some(&Value::Null));
+}
+
 #[test]
 fn follow_up_keeps_the_previous_conclusion_until_revision() {
     let h = Home::new();
