@@ -1,11 +1,13 @@
 //! A build shares the board, identities and postman lock with discussions.
-//! Workers precede the leader in members. Only the CLI uses one-based numbers.
+//! The leader is always member 0. After approval both lists are append-only.
 mod git;
 mod mail;
 mod plan;
 mod run;
 
-pub(crate) use plan::preview;
+pub(crate) use plan::decide;
+pub(crate) const AGENTS: usize = 4;
+pub(crate) const MINUTES: u32 = 60;
 pub(crate) use run::open;
 
 use crate::{
@@ -27,18 +29,17 @@ enum State {
     Collected,
     Stuck,
     Stopped,
-    Failed,
+    Dropped,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Part {
     spec: plan::Spec,
     state: State,
-    #[serde(default)]
-    merged: bool,
+    added_at: Option<String>,
+    submissions: usize,
     problem: Option<String>,
     returns: u8,
-    worktree: Option<String>,
     branch: Option<String>,
     report: Option<String>,
     #[serde(flatten)]
@@ -47,14 +48,14 @@ struct Part {
 }
 
 impl Part {
-    fn new(spec: plan::Spec) -> Self {
+    fn new(spec: plan::Spec, added_at: Option<String>) -> Self {
         Self {
             spec,
             state: Waiting,
-            merged: false,
+            added_at,
+            submissions: 0,
             problem: None,
             returns: 0,
-            worktree: None,
             branch: None,
             report: None,
             replies: Replies::default(),
@@ -64,7 +65,6 @@ impl Part {
 
     fn set(&mut self, state: State, problem: Option<String>) {
         self.state = state;
-        self.merged |= state == Collected;
         self.problem = problem;
         if !matches!(state, Working | Stuck) {
             self.replies = Replies::default();
@@ -73,19 +73,11 @@ impl Part {
     }
 
     fn settled(&self) -> bool {
-        matches!(self.state, Collected | Stopped | Failed)
+        matches!(self.state, Collected | Stopped | Dropped)
     }
 
-    fn prior_version(&self, n: usize) -> Option<String> {
-        (self.merged && matches!(self.state, Stopped | Failed))
-            .then(|| format!("第 {n} 份没改好，结果分支里是退回前的那版"))
-    }
-
-    fn problem(&self, n: usize) -> Option<String> {
-        match (self.prior_version(n), &self.problem) {
-            (Some(note), Some(reason)) => Some(format!("{note}。{reason}")),
-            (note, _) => note.or_else(|| self.problem.clone()),
-        }
+    fn assigned(&self, id: &str) -> bool {
+        self.spec.member.as_deref() == Some(id)
     }
 }
 
@@ -126,65 +118,61 @@ pub(crate) struct Build {
     branch: String,
     before: git::Snapshot,
     repo_changes: Vec<String>,
+    agents: usize,
+    last_ask: usize,
+    ask: Option<plan::Ask>,
+    warned: bool,
     parts: Vec<Part>,
+    branches: Vec<git::Branch>,
     merging: Option<git::Merge>,
     reviews: Vec<usize>,
-    #[serde(default)]
     leader_reminders: u8,
-    #[serde(default)]
     leader_wait: Replies,
     inbox: Vec<mail::Inbox>,
+    opener: mail::Inbox,
 }
 
 impl Build {
-    fn replies(&mut self, i: usize) -> &mut Replies {
-        match self.parts.get_mut(i) {
-            Some(p) => &mut p.replies,
-            None => &mut self.leader_wait,
-        }
-    }
-
-    fn dependencies(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
-        self.parts[i]
-            .spec
-            .after
-            .iter()
-            .map(|&n| n - 1)
-            .filter(|&j| self.parts[j].state != Collected)
-    }
-
     fn incomplete(&self, label: &str) -> String {
-        let mut missing = Vec::new();
-        let mut notes = Vec::new();
-        for (i, p) in self.parts.iter().enumerate() {
-            if let Some(note) = p.prior_version(i + 1) {
-                notes.push(note);
-            } else if p.state != Collected {
-                missing.push((i + 1).to_string());
-            }
+        let missing = self
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.state != Collected)
+            .map(|(i, _)| (i + 1).to_string())
+            .collect::<Vec<_>>();
+        if missing.is_empty() {
+            String::new()
+        } else {
+            format!("{label}：{}", missing.join("、"))
         }
-        if !missing.is_empty() {
-            notes.push(format!("{label}：{}", missing.join("、")));
-        }
-        notes.join("。")
     }
 
     fn collected(&self) -> usize {
         self.parts.iter().filter(|p| p.state == Collected).count()
     }
 
-    pub(crate) fn summary(&self, out: &mut Value) {
+    fn common(&self, r: &Room, out: &mut Value) {
         out["mode"] = json!("build");
         out["repo"] = json!(self.repo);
         out["branch"] = json!(self.branch);
-        out["parts"] = json!(self.parts.len());
+        out["agents"] = json!(self.agents);
+        out["agents_now"] = json!(if r.phase == Phase::Planning {
+            0
+        } else {
+            r.writer_count()
+        });
+        out["ask"] = json!(self.ask);
+    }
+
+    pub(crate) fn summary(&self, r: &Room, out: &mut Value) {
+        self.common(r, out);
+        out["parts"] = json!(self.parts.iter().filter(|p| p.state != Dropped).count());
         out["collected"] = json!(self.collected());
     }
 
     pub(crate) fn public(&self, r: &Room, out: &mut Value) {
-        out["mode"] = json!("build");
-        out["repo"] = json!(self.repo);
-        out["branch"] = json!(self.branch);
+        self.common(r, out);
         out["repo_changes"] = json!(self.repo_changes);
         out["questions"] = json!(r.questions);
         out["turns"] = Value::Null;
@@ -194,59 +182,23 @@ impl Build {
             .iter_mut()
             .enumerate()
         {
-            m["part"] = json!((i < self.parts.len()).then_some(i + 1));
+            m["part"] = json!(r.current_part(i).map(|j| j + 1));
+            m["worktree"] = json!(r.members[i].worktree);
         }
-        out["parts"] = Value::Array(
-            self.parts
-                .iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    let waiting = if p.state == Waiting {
-                        self.dependencies(i)
-                            .map(|j| r.members[j].id.clone())
-                            .collect()
-                    } else {
-                        p.replies.waiting_for.clone()
-                    };
-                    json!({
-                        "n":i+1,"title":p.spec.title,"files":p.spec.files,"after":p.spec.after,
-                        "member":r.members[i].id,"state":p.state,"problem":p.problem(i+1),"waiting_for":waiting,
-                        "returns":p.returns,"worktree":p.worktree,"branch":p.branch,"report":p.report
-                    })
-                })
-                .collect(),
-        );
-    }
-
-    fn index(&self, n: usize) -> Result<usize> {
-        if !(1..=self.parts.len()).contains(&n) {
-            return Err(usage("没有这一份"));
-        }
-        Ok(n - 1)
+        out["parts"] = Value::Array(self.parts.iter().enumerate().map(|(i,p)|json!({
+            "n":i+1,"title":p.spec.title,"detail":p.spec.detail,"files":[],"files_hint":p.spec.files_hint,
+            "after":p.spec.after,"added_at":p.added_at,"member":p.spec.member,"state":p.state,
+            "problem":p.problem,"waiting_for":p.replies.waiting_for,
+            "returns":p.returns,"branch":p.branch,"report":p.report
+        })).collect());
     }
 
     fn part(&self, n: &str) -> Result<usize> {
-        self.index(n.parse().map_err(|_| usage("请写份号"))?)
-    }
-
-    fn check_scopes(&self, reopening: Option<usize>) -> Result<()> {
-        let active = |i: usize| !self.parts[i].settled();
-        let waits = plan::check(
-            &self.parts.iter().map(|p| &p.spec).collect::<Vec<_>>(),
-            active,
-            reopening,
-        )?;
-        if let Some(i) = reopening
-            && let Some(j) = (0..self.parts.len()).find(|&j| active(j) && waits[j][i])
-        {
-            return Err(denied(&format!(
-                "第 {} 份依赖第 {} 份，等第 {} 份结束后才能退回",
-                j + 1,
-                i + 1,
-                j + 1
-            )));
-        }
-        Ok(())
+        n.parse::<usize>()
+            .ok()
+            .filter(|n| (1..=self.parts.len()).contains(n))
+            .map(|n| n - 1)
+            .ok_or_else(|| usage("请写已有的件号"))
     }
 
     fn remove_review(&mut self, i: usize) {
@@ -273,9 +225,44 @@ impl Room {
         self.build.as_mut().unwrap()
     }
 
+    fn writer_count(&self) -> usize {
+        self.members.iter().skip(1).filter(|m| m.active()).count()
+    }
+
+    fn writer(&self, id: &str) -> Result<usize> {
+        self.members
+            .iter()
+            .position(|m| m.id == id && !m.is_leader() && m.active())
+            .ok_or_else(|| denied(&format!("名单里没有 {id} 或该成员已离开")))
+    }
+
+    fn current_part(&self, i: usize) -> Option<usize> {
+        if !self.members[i].active() {
+            return None;
+        }
+        self.build().parts.iter().position(|p| {
+            p.assigned(&self.members[i].id) && matches!(p.state, Working | Submitted | Stuck)
+        })
+    }
+
+    fn log(&mut self, dir: &Path, from: &str, role: &str, text: String) -> Result<()> {
+        let msg = Message {
+            n: self.messages.len() + 1,
+            from: from.into(),
+            role: role.into(),
+            at: now(),
+            text,
+        };
+        board::write_message(dir, self, msg)
+    }
+
+    fn leader_log(&mut self, dir: &Path, text: String) -> Result<()> {
+        self.log(dir, board::LEADER, "leader", text)
+    }
+
     fn leader_acted(&mut self) {
         self.build_mut().leader_reminders = 0;
-        let leader = self.members.last_mut().unwrap();
+        let leader = &mut self.members[0];
         leader.idle_since = None;
         if leader.state == "stuck" {
             leader.state = "thinking".into();
@@ -283,8 +270,16 @@ impl Room {
         }
     }
 
+    fn build_seconds(&self) -> f64 {
+        if self.phase == Phase::Planning {
+            0.
+        } else {
+            awake() - self.started_tick
+        }
+    }
+
     fn expired(&self) -> bool {
-        awake() - self.started_tick >= f64::from(self.minutes) * 60.
+        self.build_seconds() >= f64::from(self.minutes) * 60.
     }
 
     fn writable_build(&mut self, dir: &Path) -> Result<()> {
@@ -305,51 +300,89 @@ impl Room {
         Ok(())
     }
 
-    fn fail_part(&mut self, i: usize, why: String) {
-        let note = format!("第 {} 份没成，{why}", i + 1);
+    fn release(&mut self, j: usize, why: &str) {
+        let location = self.previous(j).unwrap_or_default();
+        let reason = format!("{why}。{location}请重新安排");
         let b = self.build_mut();
-        b.parts[i].set(Failed, Some(why));
-        b.remove_review(i);
-        b.leader_note(note.clone());
-        b.opener_note(note);
+        b.remove_review(j);
+        let p = &mut b.parts[j];
+        p.set(Waiting, Some(reason.clone()));
+        p.spec.member = None;
+        p.branch = None;
+        p.report = None;
+        p.returns = 0;
+        b.leader_note(format!("第 {} 件{reason}", j + 1));
+    }
+
+    fn previous(&self, j: usize) -> Option<String> {
+        let old = self.build().branches.iter().rev().find(|b| b.n == j + 1)?;
+        Some(format!(
+            "旧分支 {}，旧目录 {}。",
+            old.name,
+            self.members[old.member].worktree.as_deref()?
+        ))
+    }
+
+    fn leave(&mut self, i: usize, dismissed: bool, why: &str) {
+        let id = self.members[i].id.clone();
+        self.members[i].problem(if dismissed { "dismissed" } else { "gone" }, why);
+        self.build_mut().leader_wait.replied(&id);
+        for j in 0..self.build().parts.len() {
+            let p = &mut self.build_mut().parts[j];
+            p.replies.replied(&id);
+            if p.assigned(&id) && !p.settled() && (dismissed || p.state != Submitted) {
+                self.release(j, &format!("{id} {why}"));
+            }
+        }
+    }
+
+    fn dismiss(&mut self, i: usize, why: &str) -> Result<()> {
+        if self.phase == Phase::Planning {
+            return Err(denied("请先等用户同意分法"));
+        }
+        let member = self.members[i].clone();
+        stop_members(self, &[member])?;
+        self.leave(i, true, why);
+        Ok(())
     }
 
     fn progress(&mut self) {
-        if !matches!(self.phase, Phase::Checking | Phase::Building) {
-            return;
-        }
-        loop {
-            let b = self.build_mut();
-            let blocked = (0..b.parts.len()).find(|&i| {
-                b.parts[i].state == Waiting
-                    && b.dependencies(i)
-                        .any(|j| matches!(b.parts[j].state, Failed | Stopped))
-            });
-            let Some(i) = blocked else {
-                break;
-            };
-            b.parts[i].set(Stopped, Some("前置份没收进来".into()));
-            self.members[i].problem("gone", "前置份没收进来");
-        }
         if self.phase == Phase::Building && self.build().parts.iter().all(Part::settled) {
-            let b = self.build_mut();
-            b.inbox[b.parts.len()].push(mail::Letter::Finish);
+            self.build_mut().inbox[0].push(mail::Letter::Finish);
             self.phase = Phase::Finishing;
         }
     }
 
     fn end_build(&mut self, dir: &Path, reason: &str) -> Result<()> {
         git::abort(self)?;
-        self.elapsed = (awake() - self.started_tick) as u64;
-        let mut stop = Vec::new();
-        for (i, p) in self.build.as_mut().unwrap().parts.iter_mut().enumerate() {
+        self.elapsed = self.build_seconds() as u64;
+        self.build_mut().ask = None;
+        for p in &mut self.build_mut().parts {
             if !p.settled() {
-                stop.push(self.members[i].clone());
-                p.set(Stopped, None);
-                self.members[i].problem("gone", "已停止");
+                p.state = Stopped;
+                p.replies = Replies::default();
             }
         }
-        let stopped = stop_writers(self, &stop);
+        // A leader running halt or conclude must be allowed to return.
+        let stopped = if reason == "done" {
+            Ok(())
+        } else {
+            let first = usize::from(reason == "halted");
+            let stop = self.members[first..]
+                .iter()
+                .filter(|m| m.active())
+                .cloned()
+                .collect::<Vec<_>>();
+            let result = stop_members(self, &stop);
+            if result.is_ok() {
+                for m in &mut self.members[first..] {
+                    if m.active() {
+                        m.problem("gone", "已停止");
+                    }
+                }
+            }
+            result
+        };
         let b = self.build_mut();
         if stopped.is_err() {
             b.opener_note("还有成员未能关掉，请解散时重试。".into());
@@ -367,28 +400,28 @@ impl Room {
         }
     }
 
-    fn back(&mut self, i: usize, why: &str) {
-        if self.members[i].state == "gone" {
-            self.fail_part(i, format!("需要返工但原成员已退出，{why}"));
-            return;
+    fn back(&mut self, j: usize, why: &str, conflict: bool) -> Result<()> {
+        let p = &self.build().parts[j];
+        let Ok(i) = self.writer(p.spec.member.as_deref().unwrap()) else {
+            self.release(j, &format!("原成员已退出，{why}"));
+            return Ok(());
+        };
+        if !conflict && p.returns >= 2 {
+            return Err(denied("已经退回两次，请换人或放弃"));
         }
-        if self.build().parts[i].returns >= 2 {
-            self.fail_part(i, format!("已退回两次，{why}"));
-            return;
-        }
-        self.phase = Phase::Building;
         self.members[i].idle_since = None;
         let b = self.build_mut();
-        b.remove_review(i);
-        let p = &mut b.parts[i];
-        p.returns += 1;
+        b.remove_review(j);
+        let p = &mut b.parts[j];
+        p.returns += u8::from(!conflict);
         p.set(Working, None);
         p.report = None;
-        b.inbox[i].push(mail::Letter::Return(p.returns, why.into()));
+        b.inbox[i].push(mail::Letter::Return(j, p.submissions, why.into()));
+        Ok(())
     }
 }
 
-fn stop_writers(r: &mut Room, workers: &[crate::Member]) -> Result<()> {
+fn stop_members(r: &mut Room, workers: &[crate::Member]) -> Result<()> {
     let (_, failed) = corral::close(workers);
     if !failed.is_empty() {
         for m in &mut r.members {
@@ -413,7 +446,7 @@ fn save(dir: &Path, r: &mut Room) -> Result<Value> {
 
 pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Value> {
     let input = match args {
-        ["done" | "say", "-"] | ["conclude"] => io::read_to_string(io::stdin())?,
+        ["done" | "say" | "split" | "add", "-"] | ["conclude"] => io::read_to_string(io::stdin())?,
         ["done" | "say", text] => text.to_string(),
         _ => String::new(),
     };
@@ -427,8 +460,8 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
     if leader && args[0] != "take" {
         r.leader_acted();
     }
-    if !leader && matches!(r.build().parts[i].state, Stopped | Failed) {
-        return Err(denied("这一份已停止或没成"));
+    if !r.members[i].active() {
+        return Err(denied("该成员已离开"));
     }
     match args {
         ["say", _] => return mail::say(dir, &mut r, i, input.trim()),
@@ -436,33 +469,66 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
             if input.trim().is_empty() {
                 return Err(denied("请写做了什么、验证了什么、没做什么"));
             }
-            if !matches!(r.build().parts[i].state, Working | Stuck) {
+            let j = r.current_part(i).ok_or_else(|| denied("手上没有活"))?;
+            if !matches!(r.build().parts[j].state, Working | Stuck) {
                 return Err(denied("只能交正在做的那一份"));
             }
-            git::verify(&r, i)?;
+            git::verify(&r, j)?;
             let b = r.build_mut();
-            b.parts[i].set(Submitted, None);
-            b.parts[i].report = Some(input);
-            b.reviews.push(i);
+            b.parts[j].set(Submitted, None);
+            b.parts[j].submissions += 1;
+            b.parts[j].report = Some(input);
+            b.reviews.push(j);
             if b.reviews.len() == 1 {
                 b.call_reviewer();
             }
         }
         _ if !leader => return Err(denied("只能由组长操作")),
-        ["ready"] if r.phase == Phase::Checking => r.phase = Phase::Building,
-        ["ready"] => return Err(denied("已经开工")),
-        ["files", n, files @ ..] => {
+        ["split" | "add", "-"] => r.propose(dir, args[0] == "split", &input)?,
+        ["request", flags @ .., why] if !why.trim().is_empty() => r.request(flags, why)?,
+        ["give" | "drop" | "dismiss", ..] if r.phase == Phase::Planning => {
+            return Err(denied("请等用户同意分法"));
+        }
+        ["give", n, id, why] if !why.trim().is_empty() => {
             let j = r.build().part(n)?;
-            let b = r.build_mut();
+            r.writer(id)?;
+            let p = &mut r.build_mut().parts[j];
+            if p.state != Waiting {
+                return Err(denied("只能派还没开始的活"));
+            }
+            p.spec.member = Some(id.to_string());
+            p.problem = None;
+            r.leader_log(dir, format!("把第 {n} 件派给 {id}，{why}"))?;
+        }
+        ["drop", n, why] if !why.trim().is_empty() => {
+            let j = r.build().part(n)?;
+            let b = r.build();
             if b.parts[j].settled() {
-                return Err(denied("这一份已结束"));
+                return Err(denied("这一件已结束"));
             }
-            b.parts[j].spec.files = files.iter().map(|s| s.to_string()).collect();
-            b.check_scopes(None)?;
-            if b.parts[j].state != Waiting {
-                b.parts[j].replies.replied(board::LEADER);
-                b.inbox[j].note(format!("你的文件范围已改为 {}", files.join("、")));
+            if let Some(k) = b
+                .parts
+                .iter()
+                .position(|p| !p.settled() && p.spec.after.contains(&(j + 1)))
+            {
+                return Err(denied(&format!("请先放弃第 {} 件", k + 1)));
             }
+            if let Some(id) = &b.parts[j].spec.member
+                && let Ok(i) = r.writer(id)
+                && r.current_part(i) == Some(j)
+            {
+                r.build_mut().inbox[i].note(format!(
+                    "第 {n} 件已放弃，{why}。请停止这件活，有改动先提交到旧分支。"
+                ));
+            }
+            r.build_mut().parts[j].set(Dropped, None);
+            r.build_mut().remove_review(j);
+            r.leader_log(dir, format!("放弃第 {n} 件，{why}"))?;
+        }
+        ["dismiss", id, why] if !why.trim().is_empty() => {
+            let i = r.writer(id)?;
+            r.dismiss(i, why)?;
+            r.leader_log(dir, format!("请走 {id}，{why}"))?;
         }
         ["take", n] => {
             let j = r.build().part(n)?;
@@ -470,7 +536,7 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
             let conflict = git::merge(dir, &mut r, j)?;
             r.leader_acted();
             if let Some(why) = conflict {
-                r.back(j, &why);
+                r.back(j, &why, true)?;
                 let mut result = save(dir, &mut r)?;
                 result["message"] = json!(why);
                 result["state"] = json!(r.build().parts[j].state);
@@ -482,23 +548,12 @@ pub(crate) fn participant(dir: &Path, who: &Actor, args: &[&str]) -> Result<Valu
         }
         ["back", n, why] if !why.trim().is_empty() => {
             let j = r.build().part(n)?;
-            if r.build().parts[j].state == Collected {
-                r.build().check_scopes(Some(j))?;
-            } else {
-                r.build().review(j)?;
-            }
-            r.back(j, why);
+            r.build().review(j)?;
+            r.back(j, why, false)?;
         }
         ["consult", question] => return mail::consult(dir, &mut r, question.trim()),
         ["halt", why] if !why.trim().is_empty() => {
-            let msg = Message {
-                n: r.messages.len() + 1,
-                from: board::LEADER.into(),
-                role: "leader".into(),
-                at: now(),
-                text: why.to_string(),
-            };
-            board::write_message(dir, &mut r, msg)?;
+            r.leader_log(dir, why.to_string())?;
             r.end_build(dir, "halted")?;
         }
         ["conclude"] => {
@@ -537,7 +592,7 @@ pub(crate) fn manage(
     dir: &Path,
     who: &Actor,
     op: &str,
-    n: Option<usize>,
+    name: Option<&str>,
     text: &str,
 ) -> Result<Value> {
     let lock = board::write_lock(dir)?;
@@ -553,19 +608,12 @@ pub(crate) fn manage(
             return Err(denied("请先 stop 再解散"));
         }
         let mut result = close_members(&r.id, &r.members)?;
-        let mut kept = Vec::new();
-        let b = r.build.as_mut().unwrap();
-        for (i, p) in b.parts.iter_mut().enumerate() {
-            let error = git::remove(&r.cwd, &b.branch, p).err();
-            if p.worktree.is_some() || p.branch.is_some() {
-                let mut item = json!({"n":i+1,"worktree":p.worktree,"branch":p.branch});
-                if let Some(e) = error {
-                    item["message"] = e.value["message"].clone();
-                }
-                kept.push(item);
+        for m in &mut r.members {
+            if m.active() {
+                m.problem("gone", "已解散");
             }
         }
-        result["kept"] = json!(kept);
+        result["kept"] = git::cleanup(&mut r);
         r.phase = Phase::Closed;
         board::save(dir, &r)?;
         return Ok(result);
@@ -573,8 +621,7 @@ pub(crate) fn manage(
     if r.done() {
         return Err(denied("本场已经结束"));
     }
-    let target = n.map(|n| r.build().index(n)).transpose()?;
-    if op == "stop" && target.is_none() {
+    if op == "stop" && name.is_none() {
         let lost = board::postman(dir, &r)? == "lost";
         r.end_build(dir, "stopped")?;
         drop(lock);
@@ -587,21 +634,27 @@ pub(crate) fn manage(
         return Ok(json!({"ok":true,"id":r.id}));
     }
     r.writable_build(dir)?;
+    let target = name
+        .map(|id| {
+            if id == board::LEADER && op == "tell" {
+                Ok(0)
+            } else {
+                r.writer(id)
+            }
+        })
+        .transpose()?;
     if op == "tell" {
         return mail::tell(dir, &mut r, who, role, target, text);
     }
     let i = target.unwrap();
-    if r.build().parts[i].settled() {
-        return Err(denied("这一份已结束"));
-    }
-    let b = r.build_mut();
-    b.parts[i].set(Stopped, None);
-    b.remove_review(i);
-    let member = r.members[i].clone();
-    r.members[i].problem("gone", "已停止");
-    let stopped = stop_writers(&mut r, &[member]);
-    let response = save(dir, &mut r)?;
-    stopped.map(|()| response)
+    r.dismiss(i, "被单独停掉")?;
+    r.log(
+        dir,
+        &who.name,
+        role,
+        format!("单独停止 {}", r.members[i].id),
+    )?;
+    save(dir, &mut r)
 }
 
 pub(crate) fn answer(dir: &Path, who: &Actor, n: usize, text: &str) -> Result<Value> {

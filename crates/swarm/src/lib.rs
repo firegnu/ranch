@@ -19,15 +19,17 @@ use std::{
 };
 
 const USAGE: &str = "讨论要用户点名才开。agent 可以建议，不能自己决定开讨论场。
-各家免确认、不套沙箱。讨论只看材料、不改文件，分工写只动各自范围，都靠提示约束，程序拦不住。
-ranch swarm build <拆法.json 或 -> --task-file <任务文件> [--task <编号>] [--cwd <结果 worktree>]
-  分工写选了 swarm 的任务，用户放开执行后主控就可以开。结果 worktree 由主控先建好。
-ranch swarm build --check <拆法.json 或 ->
-  组长用 ranch swarm ready、files <份> <路径…>、take <份>、back <份> <原因>、consult <问题>、halt <原因>、conclude。
+各家免确认、不套沙箱。讨论只看材料、不改文件，分工写只动自己的 worktree，都靠提示约束，程序拦不住。
+ranch swarm build --task-file <文件> [--task <编号>] [--cwd <结果 worktree>] [--agents 4] [--minutes 60] [--leader-model <模型>] [--leader-effort <强度>]
+  先开组长，用户同意分法才开工计时。只有用户能批准、拒绝或改上限。
+ranch swarm approve <场> <n>
+ranch swarm reject <场> <n> <话>
+ranch swarm limit <场> [--agents N] [--minutes M]
+  组长用 ranch swarm split - 报分法、add - 加人或加活（从标准输入读 JSON）。
+  give <件> <成员> <原因>、drop <件> <原因>、dismiss <成员> <原因>、request [--agents N] [--minutes M] <理由>。
+  take <件>、back <件> <原因> 只收退已交未收的活。收下后修正用 add。组长还可 consult、halt <原因>、conclude。
   写的人用 ranch swarm done '说明' 直接交活，或用 ranch swarm done - 从标准输入读说明。
-  交活后原成员退出仍能 take，要退回时这份才算没成。组长 @ 写的人等回话，收到回复或满十分钟后从头算空闲一分钟。
-  可以连续 back 已收的份。直接、间接等它的份都须已结束。文件范围和未结束的份重叠时，即使原有先后，也要等对方结束再退。
-  返工没成，结果分支保留退回前的版本，结论和结束通知会单列。tell、stop 可以用 场号/2 指定一份。
+  tell、stop 可以用 场号/成员 指定一人。
 ranch swarm guide
 ranch swarm plan (--with <名单> | --roster <文件或 ->)
 ranch swarm start <题目> (--with claude:2,codex | --roster <文件或 ->) [--cwd <目录>] [--task <编号>] [--advisor <corral 名字>] [--turns 4] [--minutes 20]
@@ -135,7 +137,6 @@ fn execute(args: &[&str]) -> Result<Value> {
             return Ok(Value::Null);
         }
         ["kinds"] => return Ok(roster::kinds()),
-        ["build", "--check", path] => return build::preview(path),
         ["plan", "--with", names] => return Ok(roster::Roster::parse(Some(names), None)?.plan()),
         ["plan", "--roster", file] => return Ok(roster::Roster::parse(None, Some(file))?.plan()),
         ["plan", ..] => return Err(usage("请用 --with 或 --roster 指定一份名单，二选一")),
@@ -150,7 +151,8 @@ fn execute(args: &[&str]) -> Result<Value> {
     // The task copy exists before corral start. An early leader command
     // will wait on the write lock for its instance to be published.
     if let [
-        "say" | "conclude" | "consult" | "ready" | "done" | "files" | "take" | "back" | "halt",
+        "say" | "conclude" | "consult" | "split" | "add" | "give" | "drop" | "dismiss" | "request"
+        | "done" | "take" | "back" | "halt",
         ..,
     ] = args
         && let Some(id) = who.room()
@@ -159,6 +161,16 @@ fn execute(args: &[&str]) -> Result<Value> {
         return build::participant(&root.join(id), &who, args);
     }
     match args {
+        ["approve" | "reject" | "limit", id, rest @ ..] => {
+            if who.instance.is_some() {
+                return Err(denied("只有用户能同意、拒绝或改上限"));
+            }
+            let dir = board::resolve(&root, Some(id))?;
+            if !dir.join("build.json").is_file() {
+                return Err(denied("只能用于分工场"));
+            }
+            build::decide(&dir, args[0], rest)
+        }
         ["build" | "__build", rest @ ..] => {
             who.check(&root, None)?;
             if args[0] == "build" {
@@ -274,11 +286,9 @@ fn execute(args: &[&str]) -> Result<Value> {
                 if *op == "stop" && name == "top" {
                     return Err(usage("不能单独停止组长会，请停整场"));
                 }
-                if let Ok(n) = name.parse::<usize>() {
-                    let dir = board::resolve(&root, Some(parent))?;
-                    if dir.join("build.json").is_file() {
-                        return build::manage(&dir, &who, op, Some(n), text);
-                    }
+                let dir = board::resolve(&root, Some(parent))?;
+                if dir.join("build.json").is_file() {
+                    return build::manage(&dir, &who, op, Some(name), text);
                 }
             }
             let dir = select(&root, ids)?;

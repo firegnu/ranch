@@ -863,7 +863,7 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 
 ## `ranch swarm`（R86）
 
-讨论要用户点名才开。agent 可以建议，不能自行开讨论场。分工写代码的任务选了 swarm，用户放开执行后主控就可以开（R92，见本节末尾）。各家免确认、不套沙箱。讨论场「只看材料、不改文件」靠提示约束。开场的 agent 设了 `child-sandbox` 时直接拒绝。开场者可以是用户，也可以是用户指定的 corral agent。无需 paddock 或常驻主控。
+讨论要用户点名才开。agent 可以建议，不能自行开讨论场。分工写由组长看过代码再拆，每场都等用户同意分法才开工（R98，见本节末尾）。各家免确认、不套沙箱。讨论场「只看材料、不改文件」靠提示约束。开场的 agent 设了 `child-sandbox` 时直接拒绝。开场者可以是用户，也可以是用户指定的 corral agent。无需 paddock 或常驻主控。
 
 场号由本地日期和当天的序号组成，例如 `261231-1`。只有一场没解散时可省略场号。解散后凭场号仍能查看。除 `watch` 和 `guide` 外，每条命令向标准输出写一行 JSON，成功时 `ok:true`、退出码 0。
 
@@ -919,7 +919,7 @@ paddock 怎么显示（P5-147 定样子，这里只说数据怎么对应）：
 `kinds` 返回如下。`min`、`max` 是不分组的人数范围，支持分组的前端可用 `grouped_max` 作上限（R97）。没有这个字段就不支持分组。同层的 `advisor:true` 表示 `start` 认 `--advisor`（R97b），没有这个字段就是不认。`efforts` 是这一家可选的强度，`null` 表示不能单选强度。旧版 ranch 不支持 `kinds`，退出码 2，paddock 可退回原来的四家和 `--with` 写法。
 
 ```json
-{"ok":true,"min":2,"max":10,"grouped_max":30,"build_max":10,"advisor":true,"kinds":[
+{"ok":true,"min":2,"max":10,"grouped_max":30,"build":{"agents_max":10,"agents":4,"minutes":60},"advisor":true,"kinds":[
   {"kind":"claude","efforts":["low","medium","high","xhigh","max"],"model_list":false},
   {"kind":"codex","efforts":["low","medium","high","xhigh","max","ultra","persistent"],"model_list":false},
   {"kind":"agy","efforts":null,"model_list":true},
@@ -1119,77 +1119,190 @@ swarm 261231-1 · 讨论中 · 已 6 分钟 · 右侧栏的网页该跟着谁走
 
 `show`、`ls` 只读 swarm 的文件，不查询 corral，不阻塞写留言。成员状态由邮差更新，可每秒轮询。以后只加字段和取值，不改已有的。对 paddock 是兼容新增，现有调用无需改动。`corral ls` 会多出 `swarm/<场>/…`，带 `swarm=<场>` 标签，分组场还带 `group`，不带 `role=controller` 和 `task=`。
 
-### 分工写代码（R92）
+### 分工写代码（R92、R98）
 
-`kinds` 的 `build_max:10` 给出分工份数上限，缺少这个字段就不支持分工写。主控写任务时写好拆法，用户可以改，放开执行后就可以开场。分工不依赖审查流程或 paddock。
+讨论场（单场、分组、追问）的命令和输出不变。分工写是**不兼容改动**：开场参数、`parts` 的含义和几个状态都变了，去掉开场时的拆法 JSON、`build --check`、`ready` 和 `files` 命令。旧 paddock 看不到 `build_max`，会当成不支持，把 Swarm 灰掉。还没开过分工场，没有旧数据要转。
 
-```text
-ranch swarm build 拆法.json --task-file 任务.md [--task P5-263] [--cwd 结果worktree]
-ranch swarm build --check 拆法.json
-```
+#### 怎么走
 
-两条命令都可以用 `-` 从标准输入读拆法。检查只看拆法，不需要仓库或任务文件，不开人。正式开场必须给非空任务文件，按开场时的内容存一份副本，第一行去掉开头的 `#` 和两头空白作标题。`--task` 同讨论。`--cwd` 默认当前目录，必须是主控预先建好的、干净的 Git worktree 根目录，在单独的结果分支上。主仓库工作区、main、游离 HEAD、已有未解散分工场占用的 worktree 都不收。
+1. 开场只给任务和上限。先只开组长。
+2. 组长看代码，报出第一版分法，停下等用户。这时没有别的 agent，也没有各人的 worktree。
+3. 用户点同意，才开人动手，时限从这时算起。
+4. 写的时候组长能加活、放弃活、加人、请走人、换人。在上限内自己定，超了问用户。
+5. 组长逐件收下或退回，全收完统一检查，交结论。到点就停。
+
+#### `kinds`
+
+去掉 `build_max`，换成下面这个，和 `grouped_max` 同层。没有就是不支持分工写。`agents`、`minutes` 是开场的默认值。
 
 ```json
-{"minutes":60,"leader":{"model":"opus[1m]","effort":"high"},
- "parts":[
-  {"title":"每个 agent 各存各的网页","detail":"给切换入口提供按 agent 查找的方法",
-   "kind":"claude","files":["app/src/browser.rs"]},
-  {"title":"切换时换过去","kind":"codex","effort":"high",
-   "files":["app/src/browser_view.rs","app/src/sidebar.rs"],"after":[1]}]}
+"build":{"agents_max":10,"agents":4,"minutes":60}
 ```
 
-按数组顺序从 1 编号，共 2 到 10 份，每份一人，Claude Code 组长另计。六家都可参加，种类、模型、强度、重名编号同名单，没写模型或强度就用那一家的默认。每份必填 `title`、`kind`、非空 `files`。路径相对仓库根目录，可以写新文件，尾部 `/` 表示整个目录，不用通配符或 `..`。`after` 是要等的份号，省略就不用等。编号必须存在，不能成环。两份范围重叠必须有直接或间接先后。
+#### 命令
 
-`--check` 成功返回 `{"ok":true,"parts":2,"agents":3}`。拆法有误两条命令都退出 2，`message` 说明原因，文件重叠另给如 `"clash":{"parts":[1,2],"files":["app/src/browser.rs"]}`。开场还会逐份检查分支和路径是否已有同名，有就报出名字，不覆盖、不删。所有检查通过才开组长，开好就返回 `show` 的整个对象，其余由邮差在后台办理。
+都以 `ranch swarm` 开头。
 
-#### 分工场的命令
+| 命令 | 谁用 | 行为 |
+|---|---|---|
+| `build --task-file <文件> [--task <编号>] [--cwd <结果 worktree>] [--agents 4] [--minutes 60] [--leader-model <模型>] [--leader-effort <强度>]` | 用户、主控 | 开场，组长开好就返回 `show` 的整个对象。任务文件、`--task`、`--cwd` 的规矩不变：任务文件不能空，开场时存副本；`--cwd` 是预先建好的、干净的、在单独分支上的 worktree |
+| `approve <场> <n>` | 只有用户 | 同意 `ask` 里编号是 `n` 的那件。同意分法就开工；同意超上限，就把上限提到 `ask` 写的数，不会调低 |
+| `reject <场> <n> '<话>'` | 只有用户 | 不同意，话送给组长。不同意分法，组长重报；不同意超上限，组长在原来的上限里做 |
+| `limit <场> [--agents N] [--minutes M]` | 只有用户 | 改上限，至少写一个。写的是总数，不是加多少 |
+| `tell <场> '<话>'`、`tell <场>/<成员> '<话>'` | 用户、开场者 | 插话。不写成员、也没 `@` 谁，就给组长 |
+| `answer <场> <编号> '<回答>'` | 用户、开场者 | 回答组长的 `consult`，不变 |
+| `stop <场>` | 用户、开场者 | 停整场 |
+| `stop <场>/<成员>` | 用户、开场者 | 只停这个人。他手上没收下的活变回没人做，由组长安排 |
+| `close <场>` | 用户、开场者 | 解散，见「停和解散」 |
 
-成员用原来的 corral 名字和实例，无需写场号。任务副本位置、各份职责、文件范围、谁等谁写在开场提示里。
+- `<成员>` 是 `members[].id`，如 `codex-2`。原来用份号的 `<场>/2` 去掉。
+- `approve`、`reject` 的 `n` 和当前 `ask` 对不上就拒收，退出码 4。这样不会点到旧的那版。
+- 「只有用户」是指不在 corral agent 里运行，主控和组长用都会被拒，退出码 4。这和现有的认人办法一样，只在命令入口看，不是硬防线。
+
+任务文件第一行去掉开头的 `#` 和两头空白作标题。`--task` 同讨论。`--cwd` 默认当前目录，必须是结果 worktree 根目录，拒绝主仓库工作区、main、游离 HEAD 和未解散分工场已用的 worktree。组长用 Claude Code。分工场的组长和成员都拒收 `fable` 模型和 `max`、`ultra`、`persistent` 强度，其余按上文各家的规矩。模型、强度没写就用各家默认。
+
+##### 上限
+
+- 人数只算写的人，组长另计，1 到 10。分钟是正整数，开工后必须大于已用时间；想马上停用 `stop`。
+- 人数算名单里还没走的，含还没开的和闲着的。已请走、已退出的不算。
+- 调到比现在的人还少：不关人，降到上限以下才能再加。
+- 等用户看分法时，人数调到比这版分法要的还少：这版作废，`ask` 变回 `null`，组长重报。
+- `ask` 在等超上限时，用户用 `limit` 把人数和分钟都调够了，就算同意，`ask` 变回 `null`，通知组长。只够一样就继续等。
+- 一直没等到回答：组长在原来的上限里接着做，到点照样停。
+
+#### 组长和写的人
+
+用原来的 corral 名字和实例，不用写场号。以下都以 `ranch swarm` 开头。
 
 | 命令 | 行为 |
 | --- | --- |
-| `ranch swarm ready` | 组长对照任务和代码核好拆法后开工。不用等的同时开，有前置份的等它们都收进结果分支后再从当时的结果分支开 worktree 和 agent |
-| `ranch swarm files <份> <路径…>` | 组长替换这一份的整个文件范围，只和还没结束的份查重叠，跳过 `collected`、`stopped`、`failed`。开场和 `--check` 仍查全部。开工后人选和依赖不变。写的人范围不够就用 `say` 找 `@组长` |
-| `ranch swarm done '<说明>'` 或 `ranch swarm done -` | 写的人先提交，再直接写说明或用 `-` 从标准输入读，写做了什么、验证了什么、没做什么。还有没提交的改动、没有新提交、改到范围外都拒收，指出相应文件，不计退回 |
-| `ranch swarm take <份>` | 组长按交活顺序一次看一份。交活后原成员退出，该份仍是 `submitted`，可以照常收下。收下前重查工作区和相对结果分支共同祖先的改动，程序把核过的提交合进结果分支。冲突时撤销本次合并并自动退回，返回 `message` 和该份的 `state` |
-| `ranch swarm back <份> '<原因>'` | 组长退回给原成员修改、提交、再交。已收的份可连续退回，不受 `phase` 限制，保留已合入的提交，追加修正。直接或间接等它的份都须已结束。按最新范围重查，和任何未结束的份文件重叠就拒绝，即使两份原有先后。`clash` 给出份号和文件，`message` 提示等哪一份结束再退，不计退回。组长退回和冲突合计每份最多两次，第三次或要退回时原成员已退出，记 `failed`，通知开场者 |
-| `ranch swarm consult '<问题>'` | 组长问开场者，整场最多三问，每问最多 300 字。用户或原开场者用 `answer [<场>] <编号> '<回答>'` 答一次。提问和回答都上板，回答送给组长。`questions` 同组长会，`expires_at:null`，不设五分钟期限，不暂停其他份或整场计时 |
-| `ranch swarm halt '<原因>'` | 组长发现拆错等情况停场，`end_reason:"halted"`，原因在最后一条留言里 |
-| `ranch swarm conclude` | 组长不写代码，各份结束后在结果 worktree 照任务统一检查，从标准输入交最多 3000 字的结论。依次写 `## 做成了什么`、`## 怎么验证的`、`## 没做的和拿主意的`、`## 各份`。未收齐也检查并交结论，程序在首行列出从未合入的份号，另写明合入过但没改好的份 |
-
-成员随时可以 `say '<话>'` 或 `say -`，每条最多 300 字，不限次数。只给被 `@` 的人送点到他的那几条，回复也要点名。没点名的留在板上用 `show` 看。工作中且 `supports.steer:true` 就用 `send --steer`，否则等空闲。只在明确没写入时重试，不强送。写的人停下一分钟没交活，邮差提醒一次，再停下仍未交就记 `stuck` 并叫组长。点名等回话时最多缓催十分钟。出错停下的份也记 `stuck`，去该窗口处理后可以继续。原成员退出或换实例才按退出处理。组长退出则整场 `failed`。
-
-组长在核拆法、有交活待看或最后检查时，每空闲满一分钟就重送当前那件事，最多两次。有待答的 `consult` 时不催。组长 `@` 写的人等回话时也不催，最多等十分钟，收到回话或满十分钟后从头算一分钟。组长成功执行一条分工命令就重新计数。重送两次后再空闲满一分钟，或组长出错停下，成员标为 `stuck`，`problem` 给出原因。每次卡住只通知开场者一次，整场继续，组长重新工作就恢复正常。
-
-组长或写的人从各自启动时算，满 30 秒仍是 `starting`，成员标为 `needs_you`，`problem` 为「还没启动好，请检查信任框」，同时通知开场者一次。启动好后恢复正常。
-
-用户和原开场者可 `tell [<场>] '<话>'`，不点名就给组长。`tell <场>/2 '<话>'` 只给第 2 份，`stop <场>/2` 只停第 2 份。一份没成或被停，直接、间接等它的份不再开，其他份照常收。停整场用 `stop [<场>]`。默认 60 分钟，只算机器醒着的时间，到点直接 `timeout`。叫停、到点或 `halt` 会关闭相应还在写的实例，已收的留在结果分支，没收的分支、worktree 和未提交改动原样保留。
-
-邮差中途退出显示 `lost`，仍可查位置，只能先停整场再解散，不续跑。停场时撤销本场未完成的合并。结束时通知开场的原实例一次，写明收进几份、哪几份没成。邮差已丢失且开场者自己执行 `stop` 时，摘要直接放在返回的 `message`。`close` 关掉本场的原实例，只清理已经收进结果分支且工作区干净的份，不用 `--force`。返回在原有字段外加 `kept` 数组，逐项给出保留下来的 `n`、`branch`、`worktree`。结果 worktree 和结果分支不清理。分工场不能 `ask` 追问。
-
-#### 分工场的输出
-
-`build` 和 `show` 的公共字段同单场，`--after` 也只筛留言。下例省略部分公共字段和成员。
+| `split -` | 组长在 planning 从标准输入报分法，重报替换上一版。用户不同意或上限不够作废时需要重报 |
+| `add -` | 同意分法以后用同样的 JSON 加人或加活，`text` 写原因 |
+| `give <件> <成员> '<原因>'` | 把还没开始的活派给名单里没走的人 |
+| `drop <件> '<原因>'` | 放弃没收下的活。还有活等它就拒绝，先放弃后面的 |
+| `dismiss <成员> '<原因>'` | 请走一名写的人，关掉他的 agent，没收下的活都变回没人做 |
+| `request [--agents N] [--minutes M] '<理由>'` | 用总数申请提高上限。新请求替换待答的请求 |
+| `done '<说明>'`、`done -` | 写的人提交后交活，直接写说明或从标准输入读，写做了什么、验证了什么、没做什么 |
+| `take <件>` | 组长按交活顺序一次看一件，核对后合进结果分支。冲突撤销并自动退回，返回 `message` 和该件的 `state` |
+| `back <件> '<原因>'` | 组长按交活顺序退回已交未收的活。第三次拒收，由组长换人或放弃 |
+| `consult '<问题>'` | 组长问开场者，整场最多三问，每问最多 300 字。问题和回答都上板，`questions` 同组长会，`expires_at:null`，不暂停其他活和计时 |
+| `halt '<原因>'` | 组长叫停，`end_reason:"halted"`，原因在最后一条留言里 |
+| `conclude` | 各件收下或放弃后，组长在结果 worktree 照任务统一检查，从标准输入交最多 3000 字的结论。依次写 `## 做成了什么`、`## 怎么验证的`、`## 没做的和拿主意的`、`## 各份`。程序在首行列出没收进来的编号 |
 
 ```json
-{"ok":true,"id":"270102-1","mode":"build","topic":"Browser 串页","task":"P5-263",
+{"text":"存和切换可以分开写，先定好怎么存",
+ "members":[{"id":"claude","kind":"claude","model":"opus[1m]","effort":"high"},{"id":"codex","kind":"codex"}],
+ "parts":[{"title":"每个 agent 各存各的网页","detail":"怎样算完","member":"claude","files_hint":["app/src/browser.rs"]},
+          {"title":"切换时换过去","member":"codex","after":[1]}]}
+```
+
+- `split` 至少一个人、一件活，`add` 可以只加人或只加活。每件必填 `title`，可稍后再派。`member` 指名单里的人，`after` 指已有或这次新增的编号，不能指放弃的活，不能成环。超人数整批不收，先用 `request` 申请。
+- 有能开始的活才开 agent，按编号一次做一件，交后等收下。新活在原目录从最新结果另开分支，遇重名往后找。目录有没提交的改动先留在旧分支，交给本人处理。换人也从最新结果开始，旧分支和目录告诉接手的人，不自动带入。交活和收下都检查分支、未提交的改动和新提交。意外退出时没交的变回没人做，已交的仍能收，退回才变回没人做。后面的活继续等。
+- 成员用 `say '<话>'` 或 `say -`，每条最多 300 字，不限次数。只给被 `@` 的人送，回复也要点名。工作中且 `supports.steer:true` 就用 `send --steer`，否则等空闲。只在明确没写入时重试。写的人停下一分钟没交活提醒一次，再停下仍未交记 `stuck` 并叫组长。出错停下也记 `stuck`，处理后能继续。
+- 还没报分法、有活没人做、有交活待看或最后检查时，组长每空闲满一分钟重叫一次，最多两次。等用户看分法或待答的 `consult` 时不催。点名等回话最多缓催十分钟，组长等到回复或满十分钟后从头算一分钟。成功执行分工命令重计次数。两次后再空闲满一分钟或出错停下记 `stuck`，每次卡住只通知开场者一次。组长退出整场 `failed`。启动满 30 秒仍是 `starting` 标 `needs_you`，提醒开场者一次。剩 10 分钟提醒组长一次，加时后重算。
+
+#### `show`
+
+`build` 和 `show` 的公共字段同单场。下例省略部分公共字段和成员。
+
+```json
+{"ok":true,"id":"270103-1","mode":"build","topic":"Browser 串页","task":"P5-263",
  "repo":"/work/app","cwd":"/work/trees/p5-263","branch":"p5-263",
- "phase":"building","end_reason":null,"minutes":60,"elapsed":720,
+ "phase":"building","end_reason":null,
+ "agents":4,"agents_now":4,"minutes":60,"elapsed":720,
+ "ask":{"n":2,"kind":"limit","text":"测试那件可以单独交给一个人","agents":5,"minutes":60},
  "parts":[
-  {"n":1,"title":"每个 agent 各存各的网页","files":["app/src/browser.rs"],"after":[],
-   "member":"claude","state":"collected","problem":null,"waiting_for":[],"returns":1,
-   "branch":"p5-263.1","worktree":"/work/trees/p5-263.1","report":"已按 agent 分开存放"},
-  {"n":2,"title":"切换时换过去","files":["app/src/browser_view.rs","app/src/sidebar.rs"],"after":[1],
-   "member":"codex","state":"working","problem":null,"waiting_for":[],"returns":0,
-   "branch":"p5-263.2","worktree":"/work/trees/p5-263.2","report":null}],
+  {"n":1,"title":"每个 agent 各存各的网页","detail":"给切换入口提供按 agent 查找的方法",
+   "member":"claude","after":[],"files_hint":["app/src/browser.rs"],"files":[],"added_at":null,
+   "state":"collected","problem":null,"waiting_for":[],"returns":1,
+   "branch":"p5-263.1","report":"已按 agent 分开存放"},
+  {"n":5,"title":"补切换的测试","detail":null,
+   "member":"codex-2","after":[1],"files_hint":[],"files":[],"added_at":"2027-01-03T02:10:00Z",
+   "state":"working","problem":null,"waiting_for":[],"returns":0,
+   "branch":"p5-263.5","report":null}],
+ "members":[
+  {"id":"codex-2","kind":"codex","part":5,"worktree":"/work/trees/p5-263.codex-2","state":"thinking"}],
  "repo_changes":[],"questions":[],"messages":[],"last_n":0,"conclusion":null}
 ```
 
-- 只有分工场有 `mode:"build"`。`repo` 是主仓库路径，`cwd` 和 `branch` 是结果 worktree 和分支。`phase` 依次为 `checking` 核拆法、`building` 干活和收取、`finishing` 检查写结论、`ended`、`closed`。最后检查退回时回到 `building`。
-- 各份 `state` 为 `waiting` 未开、`working` 在做、`submitted` 已交、`collected` 已收、`stuck` 卡住、`stopped` 被停、`failed` 没成。原因看 `problem`。`waiting_for` 列还在等的成员 id，未开始时是未收的前置份的人，开始后是点名还没回话的人。`returns` 是退回次数，`report` 是交活说明。分支和 worktree 是结果名字和路径后加 `.1`、`.2` 等，尚未创建或解散时已删除的给 `null`。
-- `members` 含组长，各多 `part` 份号，组长为 `null`。未开时 `instance` 是空串。不限发言，`turns` 和 `turns_left` 都为 `null`。成员如 `swarm/270102-1/codex-2`，有 `swarm` 标签，写的人另带 `part=2` 等，不带 `task=`。
-- 合入过的份退回后若最终为 `failed` 或 `stopped`，结论首行（有结论时）、结束通知和该份的 `problem` 单独写明「第 N 份没改好，结果分支里是退回前的那版」。
-- `ls` 的分工项多 `mode`、`repo`、`branch`、`parts`（总份数）和 `collected`（只数当前状态为 `collected` 的份）。旧版列场会跳过分工场，退回前先用新版解散。对 paddock 是兼容新增，界面由 P5-274 接。
+**整场**
 
-**不套沙箱。** 各自的 worktree 和提示约束不了对其他目录的写入。文件范围在交活和收下时才核对。开场记下主仓库工作区的 HEAD 和有未提交改动的路径，结束时对比。`repo_changes` 结束前为 `[]`，结束后列多出改动的路径，提交变了另列 `HEAD`，通知开场者时也提醒。用户或主控自己的改动也可能在里面，只报多出改动，不归因、不清理、不拦截。以上检查只能事后发现，改到仓库外面查不出来。
+- `phase`：`planning` → `building` → `finishing` → `ended` → `closed`。最后检查时加了活，会从 `finishing` 回到 `building`。
+- `planning` 里 `ask` 是 `null`，表示组长在看代码或重拆；有值，表示等用户。
+- `agents`、`minutes` 是当前上限。`agents_now` 是名单里还没走的写的人，含还没开的，`planning` 时是 0。
+- `elapsed` 从用户同意分法算起，之前是 0。等用户的时间不算，也不设期限。
+- `end_reason` 不变：`done`、`timeout`、`stopped`、`halted`、`failed`。
+
+**`ask`**：有事要用户定，没有就是 `null`，同时最多一件。
+
+- `kind:"plan"` 是第一版分法，分法在 `parts` 和 `members` 里，`text` 写为什么这样分。
+- `kind:"limit"` 是超上限，另有 `agents`、`minutes`，都是想要的总数，不变的那样写当前值。等的时候别人照常写。
+- `n` 每问一次加 1，只用来对上是哪一件，不是分法的版本号。组长重报就换一个新的 `n`。
+- 不通知主控。
+
+**`parts[]`**：一件活一项，按 `n` 排。
+
+- 点同意以前，组长重报会整个换掉，从 1 重编。点过以后只增加，不删，编号不再用，`title`、`detail` 不再变。
+- `member`：谁做，没分人是 `null`，换人会变。
+- `after`：要等哪几件先收下。
+- `files_hint`：组长估计会动哪里，只给人看，不作限制。
+- `files`：现在登记占着的文件（R98b，之前一律 `[]`）。
+- `added_at`：第一版里的是 `null`，后来加的是时间。
+- `waiting_for`：在等哪些成员回话，或放开文件（R98b）。等前面的活看 `after`。
+- `returns`：组长退回过几次，撞冲突的不算，换人后从 0 算。
+- `branch`：没开始是 `null`。换人重做会换一条新的，旧的留着。
+- `state`：
+
+| 值 | 意思 |
+|---|---|
+| `waiting` | 没开始：没分人、等前面的，或者那个人手上还有活。换人后也回到这里 |
+| `working` | 在写 |
+| `submitted` | 交了，等组长看 |
+| `collected` | 已收进结果分支。收下后不再变，发现不对就加一件新的去修 |
+| `stuck` | 出错停下，或催过还没交 |
+| `dropped` | 组长放弃了，原因在留言板 |
+| `stopped` | 整场结束时还没做完 |
+
+`failed` 去掉。`problem` 写原因，没有就是 `null`。
+
+`report` 是交活说明。`repo` 是主仓库路径，`cwd` 和 `branch` 是结果 worktree 和分支。`--after` 只筛留言。`turns` 和 `turns_left` 都为 `null`。
+
+**`members[]`**：含组长。没开的 `instance` 是空串，`worktree` 是 `null`。
+
+- `part`：手上那件活的编号，闲着和组长是 `null`。
+- `worktree`：这个人的目录，从头到尾不换，每件活在里面换分支。
+- `state` 新增 `dismissed`：组长请走，或被单独停掉。意外退出仍是 `gone`。
+- `id` 是种类，同一种第二个起加 `-2`、`-3`，不再用。
+
+分支名和目录名请读字段，不要自己拼，也不要从名字里认份号。
+
+**留言板**：点过以后，加活、放弃、改派、加人、请走人，以及用户同意、不同意、改上限，程序都自动写一条，带上原因。
+
+#### `ls`
+
+分工项有 `mode`、`repo`、`branch`、`parts`、`collected`，新增 `ask`、`agents`、`agents_now`。`parts` 是件数，不算放弃的。
+
+#### 停和解散
+
+- 停一个人、停整场、到点：相应的 agent 关掉。收下的在结果分支，没收的分支、目录、没提交的改动原样留着。
+- `close`：关掉本场的 agent。某个人的目录干净、里面的提交都在结果分支里，才删目录；分支的提交都在结果分支里，才删分支。不用 `--force`，不碰结果 worktree 和结果分支。
+- `close` 返回的 `kept` 改成两列：
+
+```json
+"kept":{"worktrees":[{"member":"codex","path":"/work/trees/p5-263.codex","message":"有没提交的改动"}],
+        "branches":[{"n":5,"name":"p5-263.5"}]}
+```
+
+- 邮差中途没了：照旧显示 `lost`，能看，只能 `stop` 再 `close`。
+
+停场时撤销本场未完成的合并。分工场不能用 `ask` 追问。结束时通知开场原实例收进几件、哪些没成。邮差已丢失且开场者自己执行 `stop` 时，摘要直接放在返回的 `message`。
+
+#### 不变的
+
+不套沙箱，主仓库工作区只在结束时对比，写进 `repo_changes`，列出比开场时多出改动的路径和有变化的 `HEAD`，不归因、不清理、不拦截。`questions`、`consult`（整场最多 3 问）、催活、结论四节、结束时通知开场者一次，都照现在。
+
+#### 对 paddock 的影响
+
+- 任务弹框去掉拆法和 `--check`，改看 `kinds` 的 `build`。
+- `ask` 有值就变黄、响一次铃，按场号加 `n` 去重。成员 `needs_you`、整场结束照旧。
+- 两边谁先装都行：缺了对方的新字段，都当成不支持分工写。

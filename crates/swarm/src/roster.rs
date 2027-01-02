@@ -110,7 +110,7 @@ pub(crate) fn kinds() -> Value {
     let kinds = KINDS.iter().map(|k| json!({
         "kind": k.name, "efforts": k.effort.map(|(_, levels)| levels), "model_list": k.list.is_some()
     })).collect::<Vec<_>>();
-    json!({"ok":true,"min":MIN,"max":MAX,"grouped_max":GROUPED_MAX,"build_max":MAX,"advisor":true,"kinds":kinds})
+    json!({"ok":true,"min":MIN,"max":MAX,"grouped_max":GROUPED_MAX,"build":{"agents_max":MAX,"agents":crate::build::AGENTS,"minutes":crate::build::MINUTES},"advisor":true,"kinds":kinds})
 }
 
 pub(crate) fn models(name: &str) -> Result<Value> {
@@ -248,7 +248,7 @@ fn one() -> usize {
     1
 }
 
-fn check_effort(name: &str, effort: Option<&str>, who: &str) -> Result<()> {
+pub(crate) fn check_effort(name: &str, effort: Option<&str>, who: &str) -> Result<()> {
     let k = kind(name)?;
     if let Some(level) = effort
         && !k.effort.is_some_and(|(_, levels)| levels.contains(&level))
@@ -277,24 +277,11 @@ impl Roster {
         Ok(roster)
     }
 
-    pub(crate) fn workers(
-        leader: Leader,
-        members: Vec<(String, Option<String>, Option<String>)>,
-    ) -> Result<Self> {
-        let roster = Self {
-            leader,
-            members: members
-                .into_iter()
-                .map(|(kind, model, effort)| Row {
-                    kind,
-                    model,
-                    effort,
-                    count: 1,
-                })
-                .collect(),
-        };
-        roster.validate()?;
-        Ok(roster)
+    pub(crate) fn build_leader(model: Option<String>, effort: Option<String>) -> Self {
+        Self {
+            leader: Leader { model, effort },
+            members: vec![],
+        }
     }
 
     fn validate(&self) -> Result<()> {

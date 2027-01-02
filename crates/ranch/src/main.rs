@@ -9,9 +9,11 @@ const USAGE: &str = "Usage:
   ranch swarm guide
   ranch swarm plan (--with <名单> | --roster <文件或 ->)
   ranch swarm start <题目> (--with <名单> | --roster <文件或 ->) [--advisor <corral 名字>]  （讨论要用户点名才开）
-  ranch swarm build <拆法.json 或 -> --task-file <任务文件> [--task <编号>] [--cwd <结果 worktree>]
-    分工写选了 swarm 的任务，用户放开执行后主控就可以开。
-  ranch swarm build --check <拆法.json 或 ->
+  ranch swarm build --task-file <文件> [--task <编号>] [--cwd <结果 worktree>] [--agents 4] [--minutes 60] [--leader-model <模型>] [--leader-effort <强度>]
+    先开组长，用户同意分法才开工计时。只有用户能批准、拒绝或改上限。
+  ranch swarm approve <场> <n>
+  ranch swarm reject <场> <n> <话>
+  ranch swarm limit <场> [--agents N] [--minutes M]
   ranch swarm kinds
   ranch swarm models <种类>
   ranch swarm watch|show|stop|close [<场>]

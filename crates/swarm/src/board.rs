@@ -43,7 +43,7 @@ pub(crate) fn local(at: f64) -> libc::tm {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Phase {
-    Checking,
+    Planning,
     Building,
     Finishing,
     Groups,
@@ -60,7 +60,7 @@ pub(crate) enum Phase {
 impl Phase {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Checking => "组长核拆法",
+            Self::Planning => "组长拟分法",
             Self::Building => "分工写代码",
             Self::Finishing => "检查和写结论",
             Self::Groups => "各组讨论",
@@ -83,6 +83,8 @@ pub(crate) struct Member {
     pub effort: Option<String>,
     pub agent: String,
     pub instance: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
     pub state: String,
     pub problem: Option<String>,
     pub turns_left: Option<u32>,
@@ -113,6 +115,7 @@ impl Member {
             effort,
             agent: format!("swarm/{room}/{suffix}"),
             instance: String::new(),
+            worktree: None,
             state: if leader { "waiting" } else { "thinking" }.into(),
             problem: None,
             turns_left: (!leader).then(|| turns - 1),
@@ -147,7 +150,7 @@ impl Member {
     }
 
     pub fn active(&self) -> bool {
-        !matches!(self.state.as_str(), "failed" | "gone")
+        !matches!(self.state.as_str(), "failed" | "gone" | "dismissed")
     }
 
     pub fn awaiting_first(&self) -> bool {
@@ -396,7 +399,7 @@ impl Room {
             "members":self.members.iter().map(|m|&m.id).collect::<Vec<_>>(),
             "has_conclusion":self.conclusion().is_some()});
         if let Some(build) = &self.build {
-            build.summary(&mut out);
+            build.summary(self, &mut out);
         }
         out
     }
