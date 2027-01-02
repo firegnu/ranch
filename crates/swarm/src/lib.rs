@@ -28,6 +28,7 @@ ranch swarm limit <场> [--agents N] [--minutes M]
   组长用 ranch swarm split - 报分法、add - 加人或加活（从标准输入读 JSON）。
   give <件> <成员> <原因>、drop <件> <原因>、dismiss <成员> <原因>、request [--agents N] [--minutes M] <理由>。
   take <件>、back <件> <原因> 只收退已交未收的活。收下后修正用 add。组长还可 consult、halt <原因>、conclude。
+  写的人改之前用 ranch swarm claim <路径>… 登记，没改的用 ranch swarm release <路径>… 放开。文件路径从仓库根目录写起。
   写的人用 ranch swarm done '说明' 直接交活，或用 ranch swarm done - 从标准输入读说明。
   tell、stop 可以用 场号/成员 指定一人。
 ranch swarm guide
@@ -152,7 +153,7 @@ fn execute(args: &[&str]) -> Result<Value> {
     // will wait on the write lock for its instance to be published.
     if let [
         "say" | "conclude" | "consult" | "split" | "add" | "give" | "drop" | "dismiss" | "request"
-        | "done" | "take" | "back" | "halt",
+        | "claim" | "release" | "done" | "take" | "back" | "halt",
         ..,
     ] = args
         && let Some(id) = who.room()

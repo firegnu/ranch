@@ -14,6 +14,8 @@ const USAGE: &str = "Usage:
   ranch swarm approve <场> <n>
   ranch swarm reject <场> <n> <话>
   ranch swarm limit <场> [--agents N] [--minutes M]
+  ranch swarm claim <路径>…  （写的人改文件前登记）
+  ranch swarm release <路径>…  （放开已登记但还没改的文件）
   ranch swarm kinds
   ranch swarm models <种类>
   ranch swarm watch|show|stop|close [<场>]
