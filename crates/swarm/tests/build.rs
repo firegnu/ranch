@@ -631,7 +631,18 @@ fn ls_skips_builds_from_the_other_format() {
     assert_eq!(ls["swarms"][0]["id"], b.id);
     assert!(root.join(&b.id).join("build2.json").is_file());
     assert!(!root.join(&b.id).join("build.json").exists());
+    b.start(split());
     b.run("", &["stop"], "", 0);
+    b.until(|r| r["postman"] != "running");
+    let path = root.join(&b.id).join("build2.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for part in state["build"]["parts"].as_array_mut().unwrap() {
+        part.as_object_mut().unwrap().remove("runs");
+    }
+    fs::write(path, state.to_string()).unwrap();
+    let s = b.run("", &["show"], "", 0);
+    assert_eq!(s["parts"][0]["runs"], json!([]));
+    assert_eq!(b.run("", &["ls"], "", 0)["swarms"][0]["id"], b.id);
     b.close();
 }
 
@@ -843,7 +854,17 @@ fn departed_writer_leaves_code_for_a_replacement_and_dependents_wait() {
     b.commit("out.pi-3", "base", "new");
     b.run("pi-3", &["done", REPORT], "", 0);
     b.lead(&["take", "1"]);
-    b.until(|s| s["parts"][1]["state"] == "working");
+    let s = b.until(|s| s["parts"][1]["state"] == "working");
+    let runs = s["parts"][0]["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 3);
+    for (run, member) in runs.iter().zip(["pi", "pi-2"]) {
+        assert_eq!(run["member"], member);
+        assert_eq!(run["result"], "left");
+        assert!(run["ended_at"].is_number());
+        assert!(run["submitted_at"].is_null());
+    }
+    assert_eq!(runs[2]["member"], "pi-3");
+    assert_eq!(runs[2]["result"], "collected");
     assert_eq!(b.git("out", &["show", "HEAD:base"]), "new");
     b.run("", &["stop", &format!("{}/codex", b.id)], "", 0);
     let s = b.run("", &["show"], "", 0);
@@ -907,6 +928,8 @@ fn collected_parts_stay_collected_and_missing_parts_are_reported() {
     }
     b.commit("out.pi", "base", "first");
     b.run("pi", &["done", "-"], REPORT, 0);
+    b.lead(&["back", "1", "补检查"]);
+    b.run("pi", &["done", "已补检查"], "", 0);
     b.lead(&["take", "1"]);
     b.run("leader", &["back", "1", "还要改"], "", 4);
     b.add(json!({"text":"另做修正","parts":[{"title":"修正","after":[1]}]}));
@@ -919,6 +942,16 @@ fn collected_parts_stay_collected_and_missing_parts_are_reported() {
     let first = s["conclusion"].as_str().unwrap().lines().next().unwrap();
     assert!(first.contains("未收进来的份：2、3、4"));
     assert_eq!(s["parts"][0]["state"], "collected");
+    let runs = s["parts"][0]["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0]["ended_at"], runs[1]["started_at"]);
+    for (run, result) in runs.iter().zip(["returned", "collected"]) {
+        assert_eq!(run["member"], "pi");
+        assert_eq!(run["result"], result);
+        let submitted = run["submitted_at"].as_f64().unwrap();
+        assert!(run["started_at"].as_f64().unwrap() <= submitted);
+        assert!(submitted <= run["ended_at"].as_f64().unwrap());
+    }
     assert!(b.sent("main").contains("没成的份：2、3、4"));
     let ls = b.run("", &["ls"], "", 0);
     assert_eq!(ls["swarms"][0]["collected"], 1);
@@ -1065,6 +1098,12 @@ fn conflicts_are_free_and_third_manual_return_is_rejected() {
     assert!(!b.path("codex.start").exists());
     assert!(!b.path("out.codex").exists());
     b.close();
+    let s = b.run("", &["show", &b.id], "", 0);
+    let runs = s["parts"][0]["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 6);
+    assert_eq!(runs[0]["result"], "conflict");
+    assert_eq!(runs[5]["result"], "dropped");
+    assert_eq!(s["parts"][1]["runs"], json!([]));
     assert_eq!(b.git("repo", &["show", "result:c"]), "third");
     assert!(b.path("out.pi").exists());
 }
@@ -1121,6 +1160,8 @@ fn timeout_stop_and_lost_postman_preserve_uncollected_work() {
         );
         let closed = b.close();
         child.wait().unwrap();
+        let s = b.run("", &["show", &b.id], "", 0);
+        assert_eq!(s["parts"][0]["runs"][0]["result"], "stopped");
         assert_eq!(closed["kept"]["worktrees"][0]["member"], "pi");
         assert_eq!(closed["kept"]["branches"][0]["name"], "result.1");
         assert_eq!(b.git("repo", &["show", "result.1:base"]), "save");

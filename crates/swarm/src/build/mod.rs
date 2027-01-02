@@ -34,9 +34,31 @@ enum State {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RunResult {
+    Collected,
+    Returned,
+    Conflict,
+    Dropped,
+    Left,
+    Stopped,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Run {
+    member: String,
+    started_at: f64,
+    submitted_at: Option<f64>,
+    ended_at: Option<f64>,
+    result: Option<RunResult>,
+}
+
+#[derive(Serialize, Deserialize)]
 struct Part {
     spec: plan::Spec,
     state: State,
+    #[serde(default)]
+    runs: Vec<Run>,
     added_at: Option<String>,
     submissions: usize,
     problem: Option<String>,
@@ -57,6 +79,7 @@ impl Part {
         Self {
             spec,
             state: Waiting,
+            runs: vec![],
             added_at,
             submissions: 0,
             problem: None,
@@ -70,7 +93,37 @@ impl Part {
         }
     }
 
+    fn start_run(&mut self, at: f64) {
+        self.runs.push(Run {
+            member: self.spec.member.clone().unwrap(),
+            started_at: at,
+            submitted_at: None,
+            ended_at: None,
+            result: None,
+        });
+    }
+
+    fn end_run(&mut self, result: RunResult, at: f64) {
+        if let Some(run) = self.runs.last_mut().filter(|r| r.ended_at.is_none()) {
+            run.ended_at = Some(at);
+            run.result = Some(result);
+        }
+    }
+
     fn set(&mut self, state: State, problem: Option<String>) {
+        match state {
+            Working if self.state == Waiting => self.start_run(now()),
+            Submitted => {
+                if let Some(run) = self.runs.last_mut() {
+                    run.submitted_at = Some(now());
+                }
+            }
+            Collected => self.end_run(RunResult::Collected, now()),
+            Dropped => self.end_run(RunResult::Dropped, now()),
+            Stopped => self.end_run(RunResult::Stopped, now()),
+            // A return can lead to either Working or Waiting. back records both cases.
+            Working | Waiting | Stuck => {}
+        }
         self.state = state;
         self.problem = problem;
         if !matches!(state, Working | Stuck) {
@@ -205,7 +258,7 @@ impl Build {
             "n":i+1,"title":p.spec.title,"detail":p.spec.detail,"files":p.files,"files_hint":p.spec.files_hint,
             "after":p.spec.after,"added_at":p.added_at,"member":p.spec.member,"state":p.state,
             "problem":p.problem,"waiting_for":self.waiting_for(p),
-            "returns":p.returns,"branch":p.branch,"report":p.report
+            "returns":p.returns,"branch":p.branch,"report":p.report,"runs":p.runs
         })).collect());
     }
 
@@ -324,13 +377,14 @@ impl Room {
         Ok(())
     }
 
-    fn release(&mut self, j: usize, why: &str) {
+    fn release(&mut self, j: usize, why: &str, result: RunResult) {
         self.free_files(j, None);
         let location = self.previous(j).unwrap_or_default();
         let reason = format!("{why}。{location}请重新安排");
         let b = self.build_mut();
         b.remove_review(j);
         let p = &mut b.parts[j];
+        p.end_run(result, now());
         p.set(Waiting, Some(reason.clone()));
         p.spec.member = None;
         p.branch = None;
@@ -356,7 +410,7 @@ impl Room {
             let p = &mut self.build_mut().parts[j];
             p.replies.replied(&id);
             if p.assigned(&id) && !p.settled() && (dismissed || p.state != Submitted) {
-                self.release(j, &format!("{id} {why}"));
+                self.release(j, &format!("{id} {why}"), RunResult::Left);
             }
         }
     }
@@ -428,8 +482,13 @@ impl Room {
 
     fn back(&mut self, j: usize, why: &str, conflict: bool) -> Result<()> {
         let p = &self.build().parts[j];
+        let result = if conflict {
+            RunResult::Conflict
+        } else {
+            RunResult::Returned
+        };
         let Ok(i) = self.writer(p.spec.member.as_deref().unwrap()) else {
-            self.release(j, &format!("原成员已退出，{why}"));
+            self.release(j, &format!("原成员已退出，{why}"), result);
             return Ok(());
         };
         if !conflict && p.returns >= 2 {
@@ -440,6 +499,9 @@ impl Room {
         b.remove_review(j);
         let p = &mut b.parts[j];
         p.returns += u8::from(!conflict);
+        let at = now();
+        p.end_run(result, at);
+        p.start_run(at);
         p.set(Working, None);
         p.report = None;
         b.inbox[i].push(mail::Letter::Return(j, p.submissions, why.into()));
