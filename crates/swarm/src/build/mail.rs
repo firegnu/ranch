@@ -167,11 +167,17 @@ pub(super) fn consult(dir: &Path, r: &mut Room, text: &str) -> Result<Value> {
 
 fn building_reminder(r: &Room) -> Option<String> {
     let b = r.build();
+    let busy: Vec<_> = r
+        .members
+        .iter()
+        .filter(|m| m.state == "thinking")
+        .map(|m| m.id.as_str())
+        .collect();
     let mut notes = Vec::new();
     if let Some(&i) = b.reviews.first() {
         notes.push(Letter::Review(i, b.parts[i].submissions).text(r, Some(0))?);
     }
-    if let Some(cycle) = b.file_cycle() {
+    if let Some(cycle) = b.file_cycle(&busy) {
         notes.push(cycle);
     }
     for (j, p) in b.parts.iter().enumerate() {
@@ -183,18 +189,11 @@ fn building_reminder(r: &Room) -> Option<String> {
             ));
         }
     }
-    if !notes.is_empty() {
-        return Some(notes.join("\n"));
-    }
-    b.parts.iter().enumerate().find_map(|(j, p)| {
+    let waiting = b.parts.iter().enumerate().find_map(|(j, p)| {
         if let Some(id) = &p.spec.member {
             let why = p.problem.as_deref()?;
-            (p.state == Waiting
-                && !r
-                    .members
-                    .iter()
-                    .any(|m| m.id == *id && m.state == "thinking"))
-            .then(|| format!("第 {} 件交给了 {id}，暂时不能开工，{why}。请处理。", j + 1))
+            (p.state == Waiting && !busy.contains(&id.as_str()))
+                .then(|| format!("第 {} 件交给了 {id}，暂时不能开工，{why}。请处理。", j + 1))
         } else {
             (b.ask.is_none() && b.ready(p)).then(|| {
                 format!(
@@ -203,7 +202,9 @@ fn building_reminder(r: &Room) -> Option<String> {
                 )
             })
         }
-    })
+    });
+    notes.extend(waiting);
+    (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
 impl Letter {

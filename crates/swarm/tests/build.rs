@@ -373,16 +373,20 @@ fn r98b_cycle_alerts_leader_once_then_reminds_only_the_leader() {
     b.run("pi", &["claim", "two.rs"], "", 4);
     b.run("codex", &["claim", "one.rs"], "", 4);
     b.run("codex", &["claim", "one.rs"], "", 4);
-    for id in ["pi", "codex", "leader"] {
-        fs::write(b.path(&format!("{id}.state")), "idle").unwrap();
-    }
+    fs::write(b.path("leader.state"), "idle").unwrap();
     b.until(|s| s["members"][0]["state"] == "thinking" && b.sent("leader").contains("one.rs"));
     let alert = b.sent("leader");
     assert!(alert.contains("pi") && alert.contains("codex") && alert.contains("two.rs"));
-    fs::write(b.path("leader.state"), "idle").unwrap();
-    b.advance(2);
+    b.leader_idle_minute();
     b.advance(2);
     assert_eq!(b.sent("leader"), alert);
+    fs::write(b.path("pi.state"), "idle").unwrap();
+    b.until(|s| s["members"][1]["state"] == "waiting");
+    b.advance(61);
+    b.advance(2);
+    assert_eq!(b.sent("leader"), alert);
+    fs::write(b.path("codex.state"), "idle").unwrap();
+    b.until(|s| s["members"][2]["state"] == "waiting");
     b.advance(601);
     b.until(|s| s["members"][0]["state"] == "thinking" && b.sent("leader") != alert);
     b.advance(61);
@@ -443,6 +447,16 @@ fn r98b_stuck_part_reminds_leader_twice_with_reason() {
     b.leader_idle_minute();
     b.until(|r| r["members"][0]["state"] == "stuck" && b.sent("main").contains("已提醒组长两次"));
     fs::write(b.path("main.state"), "idle").unwrap();
+
+    b.add(json!({"text":"另有一件能开工","parts":[{"title":"丁"}]}));
+    b.leader_idle_minute();
+    b.until(|_| b.sent("leader").matches("额度用完").count() == 4);
+    let sent = b.sent("leader");
+    let reminder = sent.lines().last().unwrap();
+    assert!(
+        reminder.contains("额度用完") && reminder.contains("第 4 件还没人做"),
+        "{reminder}"
+    );
     b.run("", &["stop"], "", 0);
     b.close();
 }

@@ -77,10 +77,13 @@ impl Build {
 
     // An edge belongs to a cycle exactly when its owner also waits on the requester,
     // directly or through other owners. There are at most ten active writers.
-    fn reaches(&self, from: usize, target: usize) -> bool {
+    fn reaches(&self, from: usize, target: usize, busy: &[&str]) -> bool {
         let mut todo = vec![from];
         let mut seen = BTreeSet::new();
         while let Some(j) = todo.pop() {
+            if busy.iter().any(|id| self.parts[j].assigned(id)) {
+                continue;
+            }
             if j == target {
                 return true;
             }
@@ -91,11 +94,11 @@ impl Build {
         false
     }
 
-    pub(super) fn file_cycle(&self) -> Option<String> {
+    pub(super) fn file_cycle(&self, busy: &[&str]) -> Option<String> {
         let mut lines = Vec::new();
         for (j, p) in self.parts.iter().enumerate() {
             for (&owner, files) in &p.file_wait {
-                if self.reaches(owner, j) {
+                if self.reaches(owner, j, busy) {
                     lines.push(format!(
                         "{} 等 {} 放开 {}",
                         self.label(j),
@@ -188,9 +191,10 @@ impl Room {
                 "可以停下等通知，也可以用 ranch swarm say '@成员 …' 请对方顺手改".into()
             };
             let reason = denied(&format!("{}。{action}。", conflicts.join("；")));
-            let new_cycle = waits
-                .keys()
-                .any(|&owner| !b.parts[j].file_wait.contains_key(&owner) && b.reaches(owner, j));
+            // Only reminders exclude busy writers. Announce a new cycle immediately.
+            let new_cycle = waits.keys().any(|&owner| {
+                !b.parts[j].file_wait.contains_key(&owner) && b.reaches(owner, j, &[])
+            });
             let b = self.build_mut();
             let p = &mut b.parts[j];
             for (owner, files) in waits {
@@ -198,7 +202,7 @@ impl Room {
             }
             p.reminded = false;
             p.set(Working, None);
-            if new_cycle && let Some(note) = b.file_cycle() {
+            if new_cycle && let Some(note) = b.file_cycle(&[]) {
                 b.leader_note(note);
             }
             // A refusal still publishes the wait, never a partial claim.
