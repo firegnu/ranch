@@ -380,7 +380,7 @@ pub(super) fn receipt(r: &mut Room, to: Option<usize>, code: Option<i32>) {
     }
 }
 
-pub(super) fn summary(r: &Room) -> String {
+pub(crate) fn summary(r: &Room) -> String {
     let b = r.build();
     let missing = b.incomplete("没成的份");
     let mut text = format!(
@@ -408,8 +408,4 @@ pub(super) fn summary(r: &Room) -> String {
     }
     text.push_str(&format!("请用 ranch swarm show {} 查看。", r.id));
     text
-}
-
-pub(super) fn notify(r: &Room) {
-    corral::notify_opener(r, &summary(r));
 }

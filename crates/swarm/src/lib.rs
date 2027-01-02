@@ -162,6 +162,9 @@ fn execute(args: &[&str]) -> Result<Value> {
         return build::participant(&root.join(id), &who, args);
     }
     match args {
+        ["__stop_build", id] if who.instance.is_none() => {
+            build::stop_lost(&board::resolve(&root, Some(id))?)
+        }
         ["approve" | "reject" | "limit", id, rest @ ..] => {
             if who.instance.is_some() {
                 return Err(denied("只有用户能同意、拒绝或改上限"));
@@ -265,7 +268,7 @@ fn execute(args: &[&str]) -> Result<Value> {
                 return watch(&dir);
             }
             let r = board::load(&dir)?;
-            Ok(r.public(board::postman(&dir, &r)?, after))
+            r.public(&dir, after)
         }
         [op @ ("stop" | "close" | "tell"), rest @ ..] => {
             who.check(&root, None)?;

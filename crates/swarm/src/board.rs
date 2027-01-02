@@ -2,6 +2,7 @@ use crate::{Result, denied, missing};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     env,
     fs::{self, File, TryLockError},
     io::{self, Read, Write},
@@ -206,6 +207,16 @@ pub(crate) struct Round {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub(crate) enum Notice {
+    Waiting,
+    Sent { at: f64 },
+    Unconfirmed { at: f64 },
+    Gone { at: f64 },
+    None,
+}
+
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Question {
     pub n: usize,
     pub text: String,
@@ -277,6 +288,9 @@ pub(crate) struct Room {
     pub first: Round,
     #[serde(default)]
     pub followups: Vec<Round>,
+    // Keep delivery results by round without changing the public rounds array.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub notices: BTreeMap<usize, Notice>,
     pub started_tick: f64,
     pub elapsed: u64,
     pub phase: Phase,
@@ -335,6 +349,15 @@ impl Room {
         let round = self.current_mut();
         round.end_reason = Some(why.into());
         round.ended_at = Some(now());
+        let number = round.number;
+        if !self.id.contains('/') {
+            let notice = if self.opener_instance.is_some() {
+                Notice::Waiting
+            } else {
+                Notice::None
+            };
+            self.notices.insert(number, notice);
+        }
         self.phase = Phase::Ended;
         for m in &mut self.members {
             m.pending = false;
@@ -377,13 +400,28 @@ impl Room {
             .position(|m| who.matches(&m.agent, &m.instance))
     }
 
-    pub fn public(&self, postman: &str, after: usize) -> Value {
+    pub fn public(&self, dir: &Path, after: usize) -> Result<Value> {
         let current = self.current();
+        let postman = postman(dir, self)?;
+        let mut notice = self.notices.get(&current.number);
+        // The postman may have saved a receipt and exited while we read the
+        // messages. Recheck just this round before reporting a lost delivery.
+        let latest;
+        if postman != "running" && matches!(notice, Some(Notice::Waiting)) {
+            latest = read_state(dir)?;
+            notice = latest.notices.get(&current.number);
+        }
+        let notice = match notice {
+            Some(Notice::Waiting) if postman != "running" => json!({"state":"lost","at":null}),
+            Some(Notice::Waiting) => json!({"state":"waiting","at":null}),
+            Some(Notice::None) => json!({"state":"none","at":null}),
+            result => json!(result),
+        };
         let rounds: Vec<_> = std::iter::once(&self.first)
             .chain(&self.followups)
             .collect();
         let mut out = json!({"ok":true,"id":self.id,"topic":self.topic,"cwd":self.cwd,"task":self.task,
-            "phase":self.phase,"end_reason":self.end_reason(),"postman":postman,
+            "phase":self.phase,"end_reason":self.end_reason(),"postman":postman,"notice":notice,
             "opened_by":self.opened_by,"started_at":self.first.started_at,"ended_at":current.ended_at,
             "round":current.number,"round_started_at":current.started_at,"rounds":rounds,
             "elapsed":self.elapsed,"minutes":self.minutes,"turns":self.turns,"conclusion":self.conclusion()});
@@ -396,7 +434,7 @@ impl Room {
         if let Some(build) = &self.build {
             build.public(self, &mut out);
         }
-        out
+        Ok(out)
     }
 
     pub fn summary(&self, postman: &str) -> Value {

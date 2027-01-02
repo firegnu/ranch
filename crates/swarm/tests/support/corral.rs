@@ -36,6 +36,7 @@ fn main() {
             instance = format!("i-{id}");
             fs::write(format!("{id}.instance"), &instance).unwrap();
         }
+        "status" if id == "main" => log("status"),
         "status" => {}
         "send" => {
             let refusal = read("refuse").parse::<i32>();
@@ -49,6 +50,10 @@ fn main() {
             if !read("unknown").is_empty() {
                 exit(3);
             }
+            let unconfirmed = read("unconfirmed");
+            let confirmed = unconfirmed.is_empty() || !args[2].contains(&unconfirmed);
+            println!(r#"{{"ok":true,"instance":"{instance}","confirmed":{confirmed}}}"#);
+            return;
         }
         "stop" => {
             log("stop");
