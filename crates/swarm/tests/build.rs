@@ -338,6 +338,34 @@ fn r98b_only_unused_files_can_be_released_until_drop_or_dismissal() {
 }
 
 #[test]
+fn r98b_claiming_another_file_preserves_waits_and_cycle_detection() {
+    let b = Build::two_writers();
+    b.run("codex", &["claim", "a.rs", "c.rs"], "", 0);
+    b.run("pi", &["claim", "a.rs"], "", 4);
+    b.run("pi", &["claim", "b.rs"], "", 0);
+    fs::write(b.path("pi.state"), "idle").unwrap();
+    b.until(|s| s["members"][1]["state"] == "waiting");
+    b.advance(61);
+    b.advance(61);
+    let s = b.run("", &["show"], "", 0);
+    assert!(b.sent("pi").is_empty(), "{}", b.sent("pi"));
+    assert_eq!(s["parts"][0]["state"], "working");
+    assert_eq!(s["parts"][0]["waiting_for"], json!(["codex"]));
+
+    b.run("pi", &["claim", "c.rs"], "", 4);
+    b.run("codex", &["claim", "b.rs"], "", 4);
+    fs::write(b.path("leader.state"), "idle").unwrap();
+    b.until(|_| b.sent("leader").contains("文件互等"));
+    let note = b.sent("leader");
+    assert!(note.contains("a.rs") && note.contains("b.rs") && note.contains("c.rs"));
+    b.run("codex", &["release", "a.rs"], "", 0);
+    let s = b.until(|_| b.sent("pi").contains("a.rs"));
+    assert_eq!(s["parts"][0]["waiting_for"], json!(["codex"]));
+    b.run("", &["stop"], "", 0);
+    b.close();
+}
+
+#[test]
 fn r98b_cycle_alerts_leader_once_then_reminds_only_the_leader() {
     let b = Build::two_writers();
     b.run("pi", &["claim", "one.rs"], "", 0);

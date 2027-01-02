@@ -193,7 +193,9 @@ impl Room {
                 .any(|&owner| !b.parts[j].file_wait.contains_key(&owner) && b.reaches(owner, j));
             let b = self.build_mut();
             let p = &mut b.parts[j];
-            p.file_wait = waits;
+            for (owner, files) in waits {
+                p.file_wait.entry(owner).or_default().extend(files);
+            }
             p.reminded = false;
             p.set(Working, None);
             if new_cycle && let Some(note) = b.file_cycle() {
@@ -209,20 +211,13 @@ impl Room {
             let result = format!("refs/heads/{}", b.branch);
             let changed = git::changed(&self.cwd, &base, &result)?;
             if let Some(path) = paths.intersection(&changed).next() {
-                let reason = denied(&format!(
+                return Err(denied(&format!(
                     "{path} 在结果分支上有改动，请先在自己的分支合入 {} 再登记",
                     b.branch
-                ));
-                if !b.parts[j].file_wait.is_empty() {
-                    self.build_mut().parts[j].file_wait.clear();
-                    board::save(dir, self)?;
-                }
-                return Err(reason);
+                )));
             }
         }
-        let p = &mut self.build_mut().parts[j];
-        p.file_wait.clear();
-        p.files.extend(paths);
+        self.build_mut().parts[j].files.extend(paths);
         Ok(())
     }
 
